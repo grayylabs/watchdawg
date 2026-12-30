@@ -51,6 +51,7 @@ class Package(unittest.TestCase):
         for name, look in draw.LOOKS.items():
             for picture, drawn in draw.PICTURES.items():
                 self.assertEqual((ROOT / f"assets/{picture}-{name}.svg").read_text("utf-8"), drawn(look), "run python3 assets/draw.py")
+        self.assertEqual((ROOT / "assets/session.svg").read_text("utf-8"), draw.session(), "run python3 assets/draw.py")
         for _, words, _, checks in draw.STEPS:
             for line in words + checks:
                 self.assertLessEqual(len(line), 27, line)

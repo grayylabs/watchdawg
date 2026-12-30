@@ -14,6 +14,7 @@
 </p>
 
 <p align="center">
+  <a href="#spot-the-difference">Spot the difference</a> ·
   <a href="#install">Install</a> ·
   <a href="#what-changes">What changes</a> ·
   <a href="#how-it-works">How it works</a> ·
@@ -24,21 +25,52 @@
 
 ---
 
-Coding agents copy code. Somebody later fixes a bug in one copy and misses the other. When an agent
-then cleans up, it merges two functions that look the same, and a rule that only one of them had is
-gone.
+## Spot the difference
 
-Watchdawg cleans up too, but it runs your old code and your new code side by side and shows you every
-line that comes out differently:
+<table>
+<tr>
+<td>
 
+```python
+def cart_total(amount):
+    if amount >= 100:
+        return round(amount * 0.95)
+    return amount
 ```
-$ watchdawg prove same --run "python3 probe.py" --probe .watchdawg/run/probe.py
-DIFFERENT  python3 probe.py  (0.1 s a run)
-  -[0, 99, 95, 96, 195]
-  +[0, 99, 100, 96, 195]
+
+</td>
+<td>
+
+```python
+def invoice_total(amount):
+    if amount > 100:
+        return round(amount * 0.95)
+    return amount
 ```
 
-Here an order of exactly 100 has lost its discount.
+</td>
+</tr>
+</table>
+
+Two functions, one job. Anybody tidying up would merge them.
+
+But one says `>=` and the other says `>`. Keep the first, and an invoice of exactly 100 gets a discount it
+never had. Keep the second, and a cart of exactly 100 loses the one it did have. Nothing crashes, and you
+find out from a customer.
+
+Watchdawg runs your old code and your new code side by side, and shows you every line that comes out
+differently:
+
+<p align="center">
+  <img src="assets/session.svg" width="880" alt="A console with three runs of watchdawg prove same. Merged, and kept the greater-than sign: DIFFERENT, cart 99, 95, 96 became 99, 100, 96. Merged, and kept greater-or-equal: DIFFERENT, invoice 99, 100, 96 became 99, 95, 96. Shared the sum, and kept both rules: SAME. And it can tell: it noticed 12 of 12 faults that were put into the changed lines.">
+</p>
+
+That is its real output for these two functions, called with 99, 100 and 101. Only the timings are left out.
+Look at the last lines: before it says SAME, it breaks the changed code on purpose, to make sure the
+comparison would have noticed.
+
+Coding agents copy code all day. Somebody fixes a bug in one copy and misses the other. Watchdawg finds
+those pairs, works out which difference is a bug and which is a rule, and asks you when nobody can tell.
 
 ## Install
 
@@ -57,7 +89,11 @@ codex plugin marketplace add grayylabs/watchdawg
 
 Then install Watchdawg from the plugin list.
 
-Start a new session in your project and say "clean this up". No account, no server, no API key.
+Start a new session in your project and say:
+
+> clean this up
+
+No account, no server, no API key.
 
 <details>
 <summary>Any other agent</summary>
@@ -70,9 +106,13 @@ python3 watchdawg/install.py path/to/your/project
 ```
 </details>
 
+> [!NOTE]
+> To compare two versions, Watchdawg runs your project's code on your machine. Use it on code you trust.
+
 ## What changes
 
-Three things it fixed in one of our test projects, a command line tool with 21,375 lines:
+The worst bugs are the ones that report success. Three it fixed in one of our test projects, a command line
+tool with 21,375 lines:
 
 | Command | Before | After |
 |---|---|---|
@@ -130,7 +170,7 @@ it writes, read **[a real report](docs/EXAMPLE.md)**.
 
 ## Commands
 
-| | |
+| Command | What it does |
 |---|---|
 | `/watchdawg:improve` | Cleans up the codebase, or the folder you name |
 | `/watchdawg:prove` | Compares old and new for any change. Also breaks your change on purpose, to see if a test notices |
@@ -196,9 +236,7 @@ Initial concept by [@OmTiwariPandey](https://github.com/OmTiwariPandey).
 
 Watchdawg is made by [Grayy Labs](https://labs.grayy.io/?utm_source=github&utm_medium=opensource&utm_campaign=watchdawg),
 the open source side of [Grayy](https://grayy.io/?utm_source=github&utm_medium=opensource&utm_campaign=watchdawg),
-a reading platform for questions that aren't black and white. It has two siblings:
-[Prowl](https://github.com/grayylabs/prowl), a product manager for your coding agent, and
-[Pawse](https://github.com/grayylabs/pawse), a guard for AI chats.
+a reading platform for questions that aren't black and white.
 
 <p align="center">
   <a href="https://grayy.io/?utm_source=github&utm_medium=opensource&utm_campaign=watchdawg"><img src="assets/grayy-reader.png" width="880" alt="A chapter in Grayy's reader: The Great Divergence as an Empirical Puzzle, drawing on 13 sources, with a numbered citation in the text and buttons for Contents, Sources and Ask Grayy."></a>
@@ -207,6 +245,11 @@ a reading platform for questions that aren't black and white. It has two sibling
 Bring Grayy a question, a problem, or something you're curious about. It draws together thinking from
 books, research and case studies into one clear read, starting from what you already know. It's written
 with AI, from sources you can check. **[Explore Grayy →](https://grayy.io/?utm_source=github&utm_medium=opensource&utm_campaign=watchdawg)**
+
+| Also from Grayy Labs | |
+|---|---|
+| **[Prowl](https://github.com/grayylabs/prowl)** | A product manager for your coding agent |
+| **[Pawse](https://github.com/grayylabs/pawse)** | A guard for AI chats, for when somebody may be in danger |
 
 ## Licence
 

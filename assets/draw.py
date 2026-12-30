@@ -80,10 +80,49 @@ def results(look):
     return picture(880, y - 22, "What Claude Code alone, Superpowers and Watchdawg repaired and found.", parts)
 
 
+# Real output of "watchdawg prove same" on the two functions in the README, for three ways to clean them up.
+SESSION = [
+    ("say", "Merged, and kept the >"),
+    ("ask", "watchdawg prove same --run 'python3 probe.py'"),
+    ("bad", "DIFFERENT  python3 probe.py"),
+    ("old", "  -cart [99, 95, 96]"),
+    ("new", "  +cart [99, 100, 96]"),
+    ("say", "Merged, and kept the >="),
+    ("ask", "watchdawg prove same --run 'python3 probe.py'"),
+    ("bad", "DIFFERENT  python3 probe.py"),
+    ("old", "  -invoice [99, 100, 96]"),
+    ("new", "  +invoice [99, 95, 96]"),
+    ("say", "Shared the sum, and kept both rules"),
+    ("ask", "watchdawg prove same --run 'python3 probe.py'"),
+    ("good", "SAME  python3 probe.py"),
+    ("old", "  And it can tell: it noticed 12 of 12 faults"),
+    ("old", "  that were put into the changed lines."),
+]
+
+
+def session():
+    """A console in which the lines light up one after the other. Dim lines can be read too, so it also works where pictures don't move."""
+    parts, y, wait = [], 74, 0.4
+    parts.append("<style>@media (prefers-reduced-motion:no-preference){.l{animation:s .3s backwards}}@keyframes s{from{opacity:.45}}</style>")
+    parts.append(f'<rect width="880" height="470" rx="14" fill="{CHARCOAL}"/><path d="M0 40V14A14 14 0 0 1 14 0H866A14 14 0 0 1 880 14V40Z" fill="#2a2a2a"/>')
+    parts += [f'<circle cx="{x}" cy="20" r="5.5" fill="#5c5c5c"/>' for x in (24, 44, 64)]
+    for kind, words in SESSION:
+        if kind == "say":
+            y += 12 if y > 74 else 0
+            wait += 0.9 if y > 74 else 0
+        color, weight = {"say": ("#b4b4b4", 400), "ask": ("#ffffff", 400), "bad": ("#ffffff", 700), "good": ("#ffffff", 700), "old": ("#c8c8c8", 400), "new": ("#ffffff", 700)}[kind]
+        line = {"say": "# ", "ask": "$ "}.get(kind, "") + words
+        wait += {"ask": 0.7, "bad": 0.9, "good": 0.9}.get(kind, 0.25)
+        parts.append(f'<g class="l" style="animation-delay:{wait:.2f}s"><text x="28" y="{y}" font-size="16" fill="{color}" font-weight="{weight}" xml:space="preserve" {MONO}>{escape(line)}</text></g>')
+        y += 25
+    return picture(880, 470, "Watchdawg compares three ways to clean up two functions. Two are different, and one is the same.", parts)
+
+
 PICTURES = {"how": how, "results": results}
 
 
 def main():
+    (HERE / "session.svg").write_text(session(), "utf-8")
     for name, look in LOOKS.items():
         for picture_name, draw in PICTURES.items():
             (HERE / f"{picture_name}-{name}.svg").write_text(draw(look), "utf-8")
