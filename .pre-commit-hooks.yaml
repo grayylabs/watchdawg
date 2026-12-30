@@ -1,0 +1,6 @@
+- id: watchdawg
+  name: watchdawg
+  description: Looks at the new lines for code that looks finished and isn't. No AI, and none of your code is run
+  entry: skills/review/scripts/watchdawg.py watch
+  language: script
+  pass_filenames: false

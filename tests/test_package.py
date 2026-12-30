@@ -16,9 +16,9 @@ def front(path):
 
 class Package(unittest.TestCase):
     def test_all_manifests_say_the_same(self):
-        plugins = [json.loads((ROOT / p).read_text()) for p in (".claude-plugin/plugin.json", ".codex-plugin/plugin.json")]
+        plugins = [json.loads((ROOT / p).read_text()) for p in (".claude-plugin/plugin.json", ".codex-plugin/plugin.json", ".cursor-plugin/plugin.json")]
         for key in ("name", "version", "description", "license"):
-            self.assertEqual(plugins[0][key], plugins[1][key], key)
+            self.assertEqual(len({p[key] for p in plugins}), 1, key)
         self.assertIn(f"## {plugins[0]['version']}", (ROOT / "CHANGELOG.md").read_text())
         for market in (".claude-plugin/marketplace.json", ".agents/plugins/marketplace.json"):
             self.assertEqual([p["name"] for p in json.loads((ROOT / market).read_text())["plugins"]], [plugins[0]["name"]])

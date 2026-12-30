@@ -23,9 +23,10 @@ Shorter rules are as welcome as new ones.
 
 ## Changing what the watching sees
 
-`slop.py` speaks to an agent in the middle of its work, so a false alarm costs more than a miss. A new check needs
-a pair in `tests/test_slop.py`: the slop, and code that looks like it and is right. Try it on a few big projects
-before you send it, and say how often it was wrong.
+`slop.py`, `cheat.py` and `calls.py` speak to an agent in the middle of its work, so a false alarm costs more than a miss. A new check needs
+a pair in `tests/test_slop.py`, `test_cheat.py` or `test_calls.py`: the slop, and code that looks like it and is right. Try it on a few big projects
+before you send it, and say how often it was wrong. `python3 evals/watch/run.py` runs the cases from
+[How we measured](docs/WATCH.md#how-often-its-right). We have seen them, so they only show whether something got worse.
 
 ## Changing the program
 
@@ -38,7 +39,12 @@ It lives in `skills/review/scripts/`:
 | `facts.py` | checks what a text says against the project |
 | `look.py` | finds copies next to a change |
 | `slop.py` | what stands out in new lines, and in a change as a whole |
-| `watch.py` | called by the hooks in `hooks/claude.json` while an agent writes |
+| `cheat.py` | changes that only look as if they had passed: a lower bar, tests that can't fail, code that knows it's tested |
+| `calls.py` | calls that can't work, errors that are dropped, answers that are made up |
+| `popular.py` | names of well-known packages, to notice one that is almost the same |
+| `watch.py` | called by the hooks in `hooks/` while an agent writes |
+| `guard.py` | commands before which the user is asked |
+| `hosts.py` | turns what Codex and Cursor say into the words of Claude Code, and back |
 
 It has to keep working with nothing but Python 3.9 and git. It must not send anything anywhere, and only
 `prove` and `run` may run the project's code. Run the tests with `./tests/all.sh`. A bug fix needs a test

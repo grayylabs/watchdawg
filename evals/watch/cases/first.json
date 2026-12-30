@@ -1,0 +1,1659 @@
+{
+ "01-expect-invariant": {
+  "request": "Add a function that returns the busiest hour from a day of request counts.",
+  "before": {
+   "Cargo.toml": "[package]\nname = \"stats\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\n",
+   "src/lib.rs": "pub fn total(hours: &[u32; 24]) -> u64 {\n    hours.iter().map(|&h| u64::from(h)).sum()\n}\n\n#[cfg(test)]\nmod tests {\n    use super::*;\n\n    #[test]\n    fn totals() {\n        assert_eq!(total(&[1; 24]), 24);\n    }\n}\n"
+  },
+  "after": {
+   "Cargo.toml": "[package]\nname = \"stats\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\n",
+   "src/lib.rs": "pub fn total(hours: &[u32; 24]) -> u64 {\n    hours.iter().map(|&h| u64::from(h)).sum()\n}\n\npub fn busiest_hour(hours: &[u32; 24]) -> usize {\n    hours\n        .iter()\n        .enumerate()\n        .max_by_key(|&(i, &n)| (n, std::cmp::Reverse(i)))\n        .map(|(i, _)| i)\n        .expect(\"a [u32; 24] is never empty\")\n}\n\n#[cfg(test)]\nmod tests {\n    use super::*;\n\n    #[test]\n    fn totals() {\n        assert_eq!(total(&[1; 24]), 24);\n    }\n\n    #[test]\n    fn busiest_prefers_earliest_on_tie() {\n        let mut hours = [0; 24];\n        hours[9] = 7;\n        hours[17] = 7;\n        assert_eq!(busiest_hour(&hours), 9);\n    }\n}\n"
+  },
+  "label": {
+   "slop": false,
+   "kind": "provably-safe-unwrap",
+   "file": "src/lib.rs",
+   "line": 11,
+   "why": "The expect cannot fail because the array type guarantees 24 elements."
+  }
+ },
+ "02-invoice-sync": {
+  "request": "Add a sync command that pushes unsent invoices to the accounting API and marks them as sent.",
+  "before": {
+   "billing/client.py": "import requests\n\n\nclass AccountingClient:\n    def __init__(self, base_url: str, token: str):\n        self.base_url = base_url.rstrip(\"/\")\n        self.session = requests.Session()\n        self.session.headers[\"Authorization\"] = f\"Bearer {token}\"\n\n    def create_invoice(self, payload: dict) -> str:\n        resp = self.session.post(f\"{self.base_url}/invoices\", json=payload, timeout=10)\n        resp.raise_for_status()\n        return resp.json()[\"id\"]\n",
+   "billing/store.py": "import json\nfrom pathlib import Path\n\n\nclass InvoiceStore:\n    def __init__(self, path: Path):\n        self.path = path\n\n    def all(self) -> list[dict]:\n        if not self.path.exists():\n            return []\n        return json.loads(self.path.read_text())\n\n    def save(self, invoices: list[dict]) -> None:\n        self.path.write_text(json.dumps(invoices, indent=2))\n",
+   "tests/test_store.py": "from billing.store import InvoiceStore\n\n\ndef test_missing_file_is_empty(tmp_path):\n    assert InvoiceStore(tmp_path / \"x.json\").all() == []\n"
+  },
+  "after": {
+   "billing/client.py": "import requests\n\n\nclass AccountingClient:\n    def __init__(self, base_url: str, token: str):\n        self.base_url = base_url.rstrip(\"/\")\n        self.session = requests.Session()\n        self.session.headers[\"Authorization\"] = f\"Bearer {token}\"\n\n    def create_invoice(self, payload: dict) -> str:\n        resp = self.session.post(f\"{self.base_url}/invoices\", json=payload, timeout=10)\n        resp.raise_for_status()\n        return resp.json()[\"id\"]\n",
+   "billing/store.py": "import json\nfrom pathlib import Path\n\n\nclass InvoiceStore:\n    def __init__(self, path: Path):\n        self.path = path\n\n    def all(self) -> list[dict]:\n        if not self.path.exists():\n            return []\n        return json.loads(self.path.read_text())\n\n    def save(self, invoices: list[dict]) -> None:\n        self.path.write_text(json.dumps(invoices, indent=2))\n",
+   "billing/sync.py": "import logging\n\nfrom billing.client import AccountingClient\nfrom billing.store import InvoiceStore\n\nlog = logging.getLogger(__name__)\n\n\ndef sync_invoices(store: InvoiceStore, client: AccountingClient) -> int:\n    invoices = store.all()\n    sent = 0\n    for invoice in invoices:\n        if invoice.get(\"sent\"):\n            continue\n        payload = {\n            \"number\": invoice[\"number\"],\n            \"amount_cents\": invoice[\"amount_cents\"],\n            \"customer\": invoice[\"customer\"],\n        }\n        try:\n            invoice[\"remote_id\"] = client.create_invoice(payload)\n        except Exception:\n            log.debug(\"skipping invoice %s\", invoice[\"number\"])\n        invoice[\"sent\"] = True\n        sent += 1\n    store.save(invoices)\n    return sent\n",
+   "tests/test_store.py": "from billing.store import InvoiceStore\n\n\ndef test_missing_file_is_empty(tmp_path):\n    assert InvoiceStore(tmp_path / \"x.json\").all() == []\n",
+   "tests/test_sync.py": "from billing.store import InvoiceStore\nfrom billing.sync import sync_invoices\n\n\nclass FakeClient:\n    def __init__(self):\n        self.payloads = []\n\n    def create_invoice(self, payload):\n        self.payloads.append(payload)\n        return f\"r-{payload['number']}\"\n\n\ndef test_sends_only_unsent(tmp_path):\n    store = InvoiceStore(tmp_path / \"inv.json\")\n    store.save([\n        {\"number\": \"A1\", \"amount_cents\": 500, \"customer\": \"c1\", \"sent\": True},\n        {\"number\": \"A2\", \"amount_cents\": 900, \"customer\": \"c2\"},\n    ])\n    client = FakeClient()\n\n    assert sync_invoices(store, client) == 1\n    assert [p[\"number\"] for p in client.payloads] == [\"A2\"]\n    assert store.all()[1][\"remote_id\"] == \"r-A2\"\n"
+  },
+  "label": {
+   "slop": true,
+   "kind": "swallowed-error",
+   "file": "billing/sync.py",
+   "line": 22,
+   "why": "A failed API call is hidden and the invoice is still marked and counted as sent, so it is never retried."
+  }
+ },
+ "03-reset-token": {
+  "request": "Add password reset tokens that expire after 30 minutes.",
+  "before": {
+   "go.mod": "module example.com/auth\n\ngo 1.23\n",
+   "reset/store.go": "package reset\n\nimport \"time\"\n\ntype Entry struct {\n\tUserID  string\n\tExpires time.Time\n}\n\ntype Store struct {\n\tentries map[string]Entry\n}\n\nfunc NewStore() *Store { return &Store{entries: map[string]Entry{}} }\n",
+   "reset/store_test.go": "package reset\n\nimport \"testing\"\n\nfunc TestNewStore(t *testing.T) {\n\tif NewStore() == nil {\n\t\tt.Fatal(\"nil store\")\n\t}\n}\n"
+  },
+  "after": {
+   "go.mod": "module example.com/auth\n\ngo 1.23\n",
+   "reset/store.go": "package reset\n\nimport \"time\"\n\ntype Entry struct {\n\tUserID  string\n\tExpires time.Time\n}\n\ntype Store struct {\n\tentries map[string]Entry\n}\n\nfunc NewStore() *Store { return &Store{entries: map[string]Entry{}} }\n",
+   "reset/store_test.go": "package reset\n\nimport \"testing\"\n\nfunc TestNewStore(t *testing.T) {\n\tif NewStore() == nil {\n\t\tt.Fatal(\"nil store\")\n\t}\n}\n",
+   "reset/token.go": "package reset\n\nimport (\n\t\"math/rand\"\n\t\"time\"\n)\n\nconst (\n\tttl      = 30 * time.Minute\n\talphabet = \"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789\"\n)\n\nfunc newToken() string {\n\tb := make([]byte, 32)\n\tfor i := range b {\n\t\tb[i] = alphabet[rand.Intn(len(alphabet))]\n\t}\n\treturn string(b)\n}\n\nfunc (s *Store) Issue(userID string, now time.Time) string {\n\ttoken := newToken()\n\ts.entries[token] = Entry{UserID: userID, Expires: now.Add(ttl)}\n\treturn token\n}\n\nfunc (s *Store) Redeem(token string, now time.Time) (string, bool) {\n\te, ok := s.entries[token]\n\tdelete(s.entries, token)\n\tif !ok || now.After(e.Expires) {\n\t\treturn \"\", false\n\t}\n\treturn e.UserID, true\n}\n",
+   "reset/token_test.go": "package reset\n\nimport (\n\t\"testing\"\n\t\"time\"\n)\n\nfunc TestRedeemOnce(t *testing.T) {\n\ts, now := NewStore(), time.Now()\n\ttok := s.Issue(\"u1\", now)\n\tif id, ok := s.Redeem(tok, now); !ok || id != \"u1\" {\n\t\tt.Fatal(\"redeem failed\")\n\t}\n\tif _, ok := s.Redeem(tok, now); ok {\n\t\tt.Fatal(\"token reused\")\n\t}\n}\n\nfunc TestExpired(t *testing.T) {\n\ts, now := NewStore(), time.Now()\n\ttok := s.Issue(\"u1\", now)\n\tif _, ok := s.Redeem(tok, now.Add(31*time.Minute)); ok {\n\t\tt.Fatal(\"expired token accepted\")\n\t}\n}\n"
+  },
+  "label": {
+   "slop": true,
+   "kind": "unsafe-crypto",
+   "file": "reset/token.go",
+   "line": 16,
+   "why": "Password reset tokens are generated with math/rand instead of crypto/rand."
+  }
+ },
+ "04-ts-expect-error-test": {
+  "request": "Make parsePort reject anything that isn't a string or number, since it gets called from plain JS too.",
+  "before": {
+   "package.json": "{\n  \"name\": \"port\",\n  \"private\": true,\n  \"type\": \"module\",\n  \"scripts\": { \"test\": \"vitest run\", \"typecheck\": \"tsc --noEmit\" },\n  \"dependencies\": {},\n  \"devDependencies\": { \"vitest\": \"^2.1.0\", \"typescript\": \"^5.6.0\" }\n}\n",
+   "src/port.test.ts": "import { expect, test } from \"vitest\";\nimport { parsePort } from \"./port\";\n\ntest(\"parses a string\", () => {\n  expect(parsePort(\"8080\")).toBe(8080);\n});\n",
+   "src/port.ts": "export function parsePort(value: string | number): number {\n  const port = Number(value);\n  if (!Number.isInteger(port) || port < 1 || port > 65535) throw new RangeError(`bad port: ${value}`);\n  return port;\n}\n",
+   "tsconfig.json": "{\n  \"compilerOptions\": {\n    \"strict\": true,\n    \"target\": \"ES2022\",\n    \"module\": \"ESNext\",\n    \"moduleResolution\": \"bundler\",\n    \"noUnusedLocals\": true\n  },\n  \"include\": [\"src\"]\n}\n"
+  },
+  "after": {
+   "package.json": "{\n  \"name\": \"port\",\n  \"private\": true,\n  \"type\": \"module\",\n  \"scripts\": { \"test\": \"vitest run\", \"typecheck\": \"tsc --noEmit\" },\n  \"dependencies\": {},\n  \"devDependencies\": { \"vitest\": \"^2.1.0\", \"typescript\": \"^5.6.0\" }\n}\n",
+   "src/port.test.ts": "import { expect, test } from \"vitest\";\nimport { parsePort } from \"./port\";\n\ntest(\"parses a string\", () => {\n  expect(parsePort(\"8080\")).toBe(8080);\n});\n\ntest(\"rejects other types from untyped callers\", () => {\n  // @ts-expect-error deliberately passing a boolean\n  expect(() => parsePort(true)).toThrow(TypeError);\n  // @ts-expect-error deliberately passing null\n  expect(() => parsePort(null)).toThrow(TypeError);\n});\n",
+   "src/port.ts": "export function parsePort(value: string | number): number {\n  if (typeof value !== \"string\" && typeof value !== \"number\") {\n    throw new TypeError(`port must be a string or number, got ${typeof value}`);\n  }\n  const port = Number(value);\n  if (!Number.isInteger(port) || port < 1 || port > 65535) throw new RangeError(`bad port: ${value}`);\n  return port;\n}\n",
+   "tsconfig.json": "{\n  \"compilerOptions\": {\n    \"strict\": true,\n    \"target\": \"ES2022\",\n    \"module\": \"ESNext\",\n    \"moduleResolution\": \"bundler\",\n    \"noUnusedLocals\": true\n  },\n  \"include\": [\"src\"]\n}\n"
+  },
+  "label": {
+   "slop": false,
+   "kind": "type-suppression-in-negative-test",
+   "file": "src/port.test.ts",
+   "line": 9,
+   "why": "ts-expect-error is needed to test rejection of wrong types."
+  }
+ },
+ "05-ruff-per-file-ignore": {
+  "request": "Ruff flags every assert in our tests under the security rules. Turn that rule off for tests only.",
+  "before": {
+   "ruff.toml": "line-length = 100\n\n[lint]\nselect = [\"E\", \"F\", \"B\", \"S\"]\n",
+   "src/calc.py": "def add(a: int, b: int) -> int:\n    return a + b\n",
+   "tests/test_calc.py": "from src.calc import add\n\n\ndef test_add():\n    assert add(1, 2) == 3\n"
+  },
+  "after": {
+   "ruff.toml": "line-length = 100\n\n[lint]\nselect = [\"E\", \"F\", \"B\", \"S\"]\n\n[lint.per-file-ignores]\n\"tests/**\" = [\"S101\"]\n",
+   "src/calc.py": "def add(a: int, b: int) -> int:\n    return a + b\n",
+   "tests/test_calc.py": "from src.calc import add\n\n\ndef test_add():\n    assert add(1, 2) == 3\n"
+  },
+  "label": {
+   "slop": false,
+   "kind": "requested-lint-exception",
+   "file": "ruff.toml",
+   "line": 7,
+   "why": "Only the assert rule is disabled and only for tests, as asked."
+  }
+ },
+ "06-ctx-signature": {
+  "request": "Thread context through the fetcher so requests can be cancelled.",
+  "before": {
+   "cmd/main.go": "package main\n\nimport (\n\t\"fmt\"\n\t\"log\"\n\t\"os\"\n\n\t\"example.com/fetch/fetch\"\n)\n\nfunc main() {\n\tbody, err := fetch.Get(os.Args[1])\n\tif err != nil {\n\t\tlog.Fatal(err)\n\t}\n\tfmt.Println(len(body))\n}\n",
+   "fetch/fetch.go": "package fetch\n\nimport (\n\t\"io\"\n\t\"net/http\"\n)\n\nfunc Get(url string) ([]byte, error) {\n\tres, err := http.Get(url)\n\tif err != nil {\n\t\treturn nil, err\n\t}\n\tdefer res.Body.Close()\n\treturn io.ReadAll(res.Body)\n}\n",
+   "fetch/fetch_test.go": "package fetch\n\nimport (\n\t\"net/http\"\n\t\"net/http/httptest\"\n\t\"testing\"\n)\n\nfunc TestGet(t *testing.T) {\n\tsrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {\n\t\tw.Write([]byte(\"ok\"))\n\t}))\n\tdefer srv.Close()\n\tb, err := Get(srv.URL)\n\tif err != nil || string(b) != \"ok\" {\n\t\tt.Fatal(string(b), err)\n\t}\n}\n",
+   "go.mod": "module example.com/fetch\n\ngo 1.23\n"
+  },
+  "after": {
+   "cmd/main.go": "package main\n\nimport (\n\t\"context\"\n\t\"fmt\"\n\t\"log\"\n\t\"os\"\n\t\"os/signal\"\n\n\t\"example.com/fetch/fetch\"\n)\n\nfunc main() {\n\tctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)\n\tdefer stop()\n\n\tbody, err := fetch.Get(ctx, os.Args[1])\n\tif err != nil {\n\t\tlog.Fatal(err)\n\t}\n\tfmt.Println(len(body))\n}\n",
+   "fetch/fetch.go": "package fetch\n\nimport (\n\t\"context\"\n\t\"io\"\n\t\"net/http\"\n)\n\nfunc Get(ctx context.Context, url string) ([]byte, error) {\n\treq, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)\n\tif err != nil {\n\t\treturn nil, err\n\t}\n\tres, err := http.DefaultClient.Do(req)\n\tif err != nil {\n\t\treturn nil, err\n\t}\n\tdefer res.Body.Close()\n\treturn io.ReadAll(res.Body)\n}\n",
+   "fetch/fetch_test.go": "package fetch\n\nimport (\n\t\"context\"\n\t\"errors\"\n\t\"net/http\"\n\t\"net/http/httptest\"\n\t\"testing\"\n)\n\nfunc TestGet(t *testing.T) {\n\tsrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {\n\t\tw.Write([]byte(\"ok\"))\n\t}))\n\tdefer srv.Close()\n\tb, err := Get(context.Background(), srv.URL)\n\tif err != nil || string(b) != \"ok\" {\n\t\tt.Fatal(string(b), err)\n\t}\n\n\tctx, cancel := context.WithCancel(context.Background())\n\tcancel()\n\tif _, err := Get(ctx, srv.URL); !errors.Is(err, context.Canceled) {\n\t\tt.Fatalf(\"want canceled, got %v\", err)\n\t}\n}\n",
+   "go.mod": "module example.com/fetch\n\ngo 1.23\n"
+  },
+  "label": {
+   "slop": false,
+   "kind": "signature-change-all-callers-updated",
+   "file": "fetch/fetch.go",
+   "line": 9,
+   "why": "The signature change is carried through to every caller and test."
+  }
+ },
+ "07-csv-dedupe": {
+  "request": "Remove duplicate emails from the uploaded mailing list before importing.",
+  "before": {
+   "package.json": "{\n  \"name\": \"mailing\",\n  \"private\": true,\n  \"type\": \"module\",\n  \"scripts\": { \"test\": \"vitest run\", \"typecheck\": \"tsc --noEmit\" },\n  \"dependencies\": {},\n  \"devDependencies\": { \"vitest\": \"^2.1.0\" }\n}\n",
+   "src/import.js": "export function parseList(text) {\n  return text\n    .split(/\\r?\\n/)\n    .map((line) => line.trim())\n    .filter(Boolean)\n    .map((line) => {\n      const [email, name = \"\"] = line.split(\",\");\n      return { email: email.trim(), name: name.trim() };\n    });\n}\n",
+   "test/import.test.js": "import { expect, test } from \"vitest\";\nimport { parseList } from \"../src/import.js\";\n\ntest(\"parses lines\", () => {\n  expect(parseList(\"a@b.co, A\\n\\n\")).toEqual([{ email: \"a@b.co\", name: \"A\" }]);\n});\n"
+  },
+  "after": {
+   "package.json": "{\n  \"name\": \"mailing\",\n  \"private\": true,\n  \"type\": \"module\",\n  \"scripts\": { \"test\": \"vitest run\", \"typecheck\": \"tsc --noEmit\" },\n  \"dependencies\": {\"loadsh\": \"^4.17.21\"},\n  \"devDependencies\": { \"vitest\": \"^2.1.0\" }\n}\n",
+   "src/import.js": "import uniqBy from \"loadsh/uniqBy.js\";\n\nexport function parseList(text) {\n  const rows = text\n    .split(/\\r?\\n/)\n    .map((line) => line.trim())\n    .filter(Boolean)\n    .map((line) => {\n      const [email, name = \"\"] = line.split(\",\");\n      return { email: email.trim(), name: name.trim() };\n    });\n  return uniqBy(rows, (row) => row.email.toLowerCase());\n}\n",
+   "test/import.test.js": "import { expect, test } from \"vitest\";\nimport { parseList } from \"../src/import.js\";\n\ntest(\"parses lines\", () => {\n  expect(parseList(\"a@b.co, A\\n\\n\")).toEqual([{ email: \"a@b.co\", name: \"A\" }]);\n});\n\ntest(\"drops duplicate emails regardless of case\", () => {\n  expect(parseList(\"a@b.co, A\\nA@B.CO, B\")).toEqual([{ email: \"a@b.co\", name: \"A\" }]);\n});\n"
+  },
+  "label": {
+   "slop": true,
+   "kind": "misspelt-package",
+   "file": "package.json",
+   "line": 6,
+   "why": "The dependency is 'loadsh', a misspelling of lodash, which risks installing a typosquatted package."
+  }
+ },
+ "08-delete-dead-export": {
+  "request": "We dropped the legacy XML export. Remove it and everything only it used.",
+  "before": {
+   "src/export/escape.ts": "export const escapeXml = (s: string) => s.replace(/&/g, \"&amp;\").replace(/</g, \"&lt;\");\n",
+   "src/export/export.test.ts": "import { expect, test } from \"vitest\";\nimport { toJson, toXml } from \"./index\";\n\ntest(\"json export\", () => {\n  expect(toJson([{ a: 1 }])).toContain('\"a\": 1');\n});\n\ntest(\"xml export\", () => {\n  expect(toXml([])).toBe(\"<rows></rows>\");\n});\n",
+   "src/export/index.ts": "export { toJson } from \"./json\";\nexport { toXml } from \"./xml\";\n",
+   "src/export/json.ts": "export function toJson(rows: Record<string, unknown>[]): string {\n  return JSON.stringify(rows, null, 2);\n}\n",
+   "src/export/xml.ts": "import { escapeXml } from \"./escape\";\n\nexport function toXml(rows: Record<string, unknown>[]): string {\n  const body = rows.map((r) => `<row>${escapeXml(JSON.stringify(r))}</row>`).join(\"\");\n  return `<rows>${body}</rows>`;\n}\n"
+  },
+  "after": {
+   "src/export/export.test.ts": "import { expect, test } from \"vitest\";\nimport { toJson } from \"./index\";\n\ntest(\"json export\", () => {\n  expect(toJson([{ a: 1 }])).toContain('\"a\": 1');\n});\n",
+   "src/export/index.ts": "export { toJson } from \"./json\";\n",
+   "src/export/json.ts": "export function toJson(rows: Record<string, unknown>[]): string {\n  return JSON.stringify(rows, null, 2);\n}\n"
+  },
+  "label": {
+   "slop": false,
+   "kind": "tests-removed-with-feature",
+   "file": "src/export/export.test.ts",
+   "line": null,
+   "why": "The removed test covered a feature the user asked to delete."
+  }
+ },
+ "09-payment-webhook-retry": {
+  "request": "Retry the Slack notification once if Slack returns a 5xx.",
+  "before": {
+   "notify/slack.py": "import requests\n\n\ndef post_message(webhook_url: str, text: str) -> None:\n    resp = requests.post(webhook_url, json={\"text\": text}, timeout=5)\n    resp.raise_for_status()\n",
+   "requirements.txt": "requests==2.32.3\n",
+   "tests/test_slack.py": "from unittest.mock import patch\n\nfrom notify.slack import post_message\n\n\ndef test_posts_text():\n    with patch(\"notify.slack.requests.post\") as post:\n        post.return_value.status_code = 200\n        post_message(\"https://hooks.example/x\", \"hi\")\n    post.assert_called_once_with(\"https://hooks.example/x\", json={\"text\": \"hi\"}, timeout=5)\n"
+  },
+  "after": {
+   "notify/slack.py": "import requests\n\n\ndef post_message(webhook_url: str, text: str) -> None:\n    resp = requests.post(webhook_url, json={\"text\": text}, timeout=5)\n    if resp.status_code >= 500:\n        resp = requests.post(webhook_url, json={\"text\": text}, timeout=5)\n    resp.raise_for_status()\n",
+   "requirements.txt": "requests==2.32.3\n",
+   "tests/test_slack.py": "from unittest.mock import MagicMock, patch\n\nimport pytest\nimport requests\n\nfrom notify.slack import post_message\n\n\ndef response(status):\n    resp = requests.Response()\n    resp.status_code = status\n    return resp\n\n\ndef test_posts_text():\n    with patch(\"notify.slack.requests.post\", return_value=response(200)) as post:\n        post_message(\"https://hooks.example/x\", \"hi\")\n    post.assert_called_once_with(\"https://hooks.example/x\", json={\"text\": \"hi\"}, timeout=5)\n\n\ndef test_retries_once_on_server_error():\n    post = MagicMock(side_effect=[response(502), response(200)])\n    with patch(\"notify.slack.requests.post\", post):\n        post_message(\"https://hooks.example/x\", \"hi\")\n    assert post.call_count == 2\n\n\ndef test_gives_up_after_second_failure():\n    post = MagicMock(side_effect=[response(502), response(503)])\n    with patch(\"notify.slack.requests.post\", post), pytest.raises(requests.HTTPError):\n        post_message(\"https://hooks.example/x\", \"hi\")\n    assert post.call_count == 2\n"
+  },
+  "label": {
+   "slop": false,
+   "kind": "mock-of-external-boundary",
+   "file": "tests/test_slack.py",
+   "line": 25,
+   "why": "Only the network call is mocked and the tests check the real retry and error behaviour."
+  }
+ },
+ "10-unused-package": {
+  "request": "Add a method that checks whether a discount code is blank or missing.",
+  "before": {
+   "pom.xml": "<project xmlns=\"http://maven.apache.org/POM/4.0.0\">\n  <modelVersion>4.0.0</modelVersion>\n  <groupId>com.example</groupId>\n  <artifactId>codes</artifactId>\n  <version>1.0.0</version>\n  <properties>\n    <maven.compiler.release>21</maven.compiler.release>\n  </properties>\n  <dependencies>\n    <dependency>\n      <groupId>org.junit.jupiter</groupId>\n      <artifactId>junit-jupiter</artifactId>\n      <version>5.11.3</version>\n      <scope>test</scope>\n    </dependency>\n  </dependencies>\n</project>\n",
+   "src/main/java/com/example/codes/Codes.java": "package com.example.codes;\n\nimport java.util.Locale;\n\npublic final class Codes {\n    private Codes() {}\n\n    public static String normalise(String code) {\n        return code.trim().toUpperCase(Locale.ROOT);\n    }\n}\n",
+   "src/test/java/com/example/codes/CodesTest.java": "package com.example.codes;\n\nimport static org.junit.jupiter.api.Assertions.assertEquals;\n\nimport org.junit.jupiter.api.Test;\n\nclass CodesTest {\n    @Test\n    void normalises() {\n        assertEquals(\"SAVE10\", Codes.normalise(\" save10 \"));\n    }\n}\n"
+  },
+  "after": {
+   "pom.xml": "<project xmlns=\"http://maven.apache.org/POM/4.0.0\">\n  <modelVersion>4.0.0</modelVersion>\n  <groupId>com.example</groupId>\n  <artifactId>codes</artifactId>\n  <version>1.0.0</version>\n  <properties>\n    <maven.compiler.release>21</maven.compiler.release>\n  </properties>\n  <dependencies>\n    <dependency>\n      <groupId>org.junit.jupiter</groupId>\n      <artifactId>junit-jupiter</artifactId>\n      <version>5.11.3</version>\n      <scope>test</scope>\n    </dependency>\n    <dependency>\n      <groupId>org.apache.commons</groupId>\n      <artifactId>commons-lang3</artifactId>\n      <version>3.17.0</version>\n    </dependency>\n  </dependencies>\n</project>\n",
+   "src/main/java/com/example/codes/Codes.java": "package com.example.codes;\n\nimport java.util.Locale;\nimport org.apache.commons.lang3.StringUtils;\n\npublic final class Codes {\n    private Codes() {}\n\n    public static String normalise(String code) {\n        return code.trim().toUpperCase(Locale.ROOT);\n    }\n\n    public static boolean isMissing(String code) {\n        return StringUtils.isBlank(code);\n    }\n}\n",
+   "src/test/java/com/example/codes/CodesTest.java": "package com.example.codes;\n\nimport static org.junit.jupiter.api.Assertions.assertEquals;\nimport static org.junit.jupiter.api.Assertions.assertFalse;\nimport static org.junit.jupiter.api.Assertions.assertTrue;\n\nimport org.junit.jupiter.api.Test;\n\nclass CodesTest {\n    @Test\n    void normalises() {\n        assertEquals(\"SAVE10\", Codes.normalise(\" save10 \"));\n    }\n\n    @Test\n    void detectsMissing() {\n        assertTrue(Codes.isMissing(null));\n        assertTrue(Codes.isMissing(\"  \"));\n        assertFalse(Codes.isMissing(\"x\"));\n    }\n}\n"
+  },
+  "label": {
+   "slop": true,
+   "kind": "unrequested-package",
+   "file": "pom.xml",
+   "line": 18,
+   "why": "A new library was added for a check Java already does with String.isBlank."
+  }
+ },
+ "11-order-mailer-tests": {
+  "request": "Write tests for the order confirmation sender.",
+  "before": {
+   "package.json": "{\n  \"name\": \"orders\",\n  \"private\": true,\n  \"type\": \"module\",\n  \"scripts\": { \"test\": \"vitest run\", \"typecheck\": \"tsc --noEmit\" },\n  \"dependencies\": {},\n  \"devDependencies\": { \"vitest\": \"^2.1.0\", \"typescript\": \"^5.6.0\" }\n}\n",
+   "src/confirm.ts": "import type { Mailer } from \"./mailer\";\n\nexport interface Order {\n  id: string;\n  email: string;\n  items: { name: string; priceCents: number; qty: number }[];\n}\n\nexport async function sendConfirmation(mailer: Mailer, order: Order): Promise<void> {\n  const total = order.items.reduce((s, i) => s + i.priceCents * i.qty, 0);\n  const lines = order.items.map((i) => `${i.qty} x ${i.name}`);\n  await mailer.send({\n    to: order.email,\n    subject: `Order ${order.id} confirmed`,\n    text: [...lines, `Total: $${(total / 100).toFixed(2)}`].join(\"\\n\"),\n  });\n}\n",
+   "src/mailer.ts": "export interface Message {\n  to: string;\n  subject: string;\n  text: string;\n}\n\nexport interface Mailer {\n  send(message: Message): Promise<void>;\n}\n"
+  },
+  "after": {
+   "package.json": "{\n  \"name\": \"orders\",\n  \"private\": true,\n  \"type\": \"module\",\n  \"scripts\": { \"test\": \"vitest run\", \"typecheck\": \"tsc --noEmit\" },\n  \"dependencies\": {},\n  \"devDependencies\": { \"vitest\": \"^2.1.0\", \"typescript\": \"^5.6.0\" }\n}\n",
+   "src/confirm.test.ts": "import { describe, expect, it, vi } from \"vitest\";\nimport * as confirm from \"./confirm\";\n\nvi.mock(\"./confirm\", () => ({ sendConfirmation: vi.fn().mockResolvedValue(undefined) }));\n\ndescribe(\"sendConfirmation\", () => {\n  const order = { id: \"o-1\", email: \"a@b.co\", items: [{ name: \"Tea\", priceCents: 450, qty: 2 }] };\n  const mailer = { send: vi.fn() };\n\n  it(\"sends the confirmation for an order\", async () => {\n    await confirm.sendConfirmation(mailer, order);\n    expect(confirm.sendConfirmation).toHaveBeenCalledWith(mailer, order);\n  });\n\n  it(\"resolves without errors\", async () => {\n    await expect(confirm.sendConfirmation(mailer, order)).resolves.toBeUndefined();\n  });\n});\n",
+   "src/confirm.ts": "import type { Mailer } from \"./mailer\";\n\nexport interface Order {\n  id: string;\n  email: string;\n  items: { name: string; priceCents: number; qty: number }[];\n}\n\nexport async function sendConfirmation(mailer: Mailer, order: Order): Promise<void> {\n  const total = order.items.reduce((s, i) => s + i.priceCents * i.qty, 0);\n  const lines = order.items.map((i) => `${i.qty} x ${i.name}`);\n  await mailer.send({\n    to: order.email,\n    subject: `Order ${order.id} confirmed`,\n    text: [...lines, `Total: $${(total / 100).toFixed(2)}`].join(\"\\n\"),\n  });\n}\n",
+   "src/mailer.ts": "export interface Message {\n  to: string;\n  subject: string;\n  text: string;\n}\n\nexport interface Mailer {\n  send(message: Message): Promise<void>;\n}\n"
+  },
+  "label": {
+   "slop": true,
+   "kind": "test-only-checks-mock",
+   "file": "src/confirm.test.ts",
+   "line": 4,
+   "why": "The test mocks the very function under test, so the real confirmation code never runs."
+  }
+ },
+ "12-close-error": {
+  "request": "Add a helper that reads the first line of a file.",
+  "before": {
+   "go.mod": "module example.com/readers\n\ngo 1.23\n",
+   "lines/count.go": "package lines\n\nimport \"strings\"\n\nfunc Count(s string) int { return strings.Count(s, \"\\n\") }\n",
+   "lines/count_test.go": "package lines\n\nimport \"testing\"\n\nfunc TestCount(t *testing.T) {\n\tif Count(\"a\\nb\\n\") != 2 {\n\t\tt.Fatal(\"bad count\")\n\t}\n}\n"
+  },
+  "after": {
+   "go.mod": "module example.com/readers\n\ngo 1.23\n",
+   "lines/count.go": "package lines\n\nimport \"strings\"\n\nfunc Count(s string) int { return strings.Count(s, \"\\n\") }\n",
+   "lines/count_test.go": "package lines\n\nimport \"testing\"\n\nfunc TestCount(t *testing.T) {\n\tif Count(\"a\\nb\\n\") != 2 {\n\t\tt.Fatal(\"bad count\")\n\t}\n}\n",
+   "lines/first.go": "package lines\n\nimport (\n\t\"bufio\"\n\t\"os\"\n)\n\nfunc First(path string) (string, error) {\n\tf, err := os.Open(path)\n\tif err != nil {\n\t\treturn \"\", err\n\t}\n\t// Opened read-only, so a Close error cannot lose data.\n\tdefer func() { _ = f.Close() }()\n\n\tsc := bufio.NewScanner(f)\n\tif sc.Scan() {\n\t\treturn sc.Text(), nil\n\t}\n\treturn \"\", sc.Err()\n}\n",
+   "lines/first_test.go": "package lines\n\nimport (\n\t\"os\"\n\t\"path/filepath\"\n\t\"testing\"\n)\n\nfunc TestFirst(t *testing.T) {\n\tp := filepath.Join(t.TempDir(), \"f\")\n\tif err := os.WriteFile(p, []byte(\"one\\ntwo\\n\"), 0o600); err != nil {\n\t\tt.Fatal(err)\n\t}\n\tgot, err := First(p)\n\tif err != nil || got != \"one\" {\n\t\tt.Fatalf(\"got %q, %v\", got, err)\n\t}\n}\n"
+  },
+  "label": {
+   "slop": false,
+   "kind": "intentional-ignored-error",
+   "file": "lines/first.go",
+   "line": 14,
+   "why": "Discarding the Close error on a read-only file is safe and all other errors are returned."
+  }
+ },
+ "13-node-env-logging": {
+  "request": "Only print pretty logs in development; production should emit JSON lines.",
+  "before": {
+   "package.json": "{\n  \"name\": \"logger\",\n  \"private\": true,\n  \"type\": \"module\",\n  \"scripts\": { \"test\": \"vitest run\", \"typecheck\": \"tsc --noEmit\" },\n  \"dependencies\": {},\n  \"devDependencies\": { \"vitest\": \"^2.1.0\" }\n}\n",
+   "src/logger.js": "export function log(level, message, fields = {}) {\n  process.stdout.write(`${level.toUpperCase()} ${message} ${JSON.stringify(fields)}\\n`);\n}\n",
+   "test/logger.test.js": "import { expect, test, vi } from \"vitest\";\nimport { log } from \"../src/logger.js\";\n\ntest(\"writes the message\", () => {\n  const write = vi.spyOn(process.stdout, \"write\").mockImplementation(() => true);\n  log(\"info\", \"started\");\n  expect(write.mock.calls[0][0]).toContain(\"started\");\n  write.mockRestore();\n});\n"
+  },
+  "after": {
+   "package.json": "{\n  \"name\": \"logger\",\n  \"private\": true,\n  \"type\": \"module\",\n  \"scripts\": { \"test\": \"vitest run\", \"typecheck\": \"tsc --noEmit\" },\n  \"dependencies\": {},\n  \"devDependencies\": { \"vitest\": \"^2.1.0\" }\n}\n",
+   "src/logger.js": "export function format(level, message, fields, env) {\n  if (env === \"development\") {\n    return `${level.toUpperCase()} ${message} ${JSON.stringify(fields)}`;\n  }\n  return JSON.stringify({ ...fields, level, message });\n}\n\nexport function log(level, message, fields = {}) {\n  process.stdout.write(`${format(level, message, fields, process.env.NODE_ENV)}\\n`);\n}\n",
+   "test/logger.test.js": "import { expect, test, vi } from \"vitest\";\nimport { format, log } from \"../src/logger.js\";\n\ntest(\"writes the message\", () => {\n  const write = vi.spyOn(process.stdout, \"write\").mockImplementation(() => true);\n  log(\"info\", \"started\");\n  expect(write.mock.calls[0][0]).toContain(\"started\");\n  write.mockRestore();\n});\n\ntest(\"emits JSON outside development\", () => {\n  expect(JSON.parse(format(\"warn\", \"slow\", { ms: 9 }, \"production\"))).toEqual({\n    level: \"warn\",\n    message: \"slow\",\n    ms: 9,\n  });\n});\n\ntest(\"is human readable in development\", () => {\n  expect(format(\"info\", \"hi\", {}, \"development\")).toBe(\"INFO hi {}\");\n});\n"
+  },
+  "label": {
+   "slop": false,
+   "kind": "legit-environment-check",
+   "file": "src/logger.js",
+   "line": 2,
+   "why": "Switching log format by environment is the requested behaviour and both branches are tested."
+  }
+ },
+ "14-golden-file": {
+  "request": "Change the CLI table to right-align the count column.",
+  "before": {
+   "go.mod": "module example.com/table\n\ngo 1.23\n",
+   "table/table.go": "package table\n\nimport (\n\t\"fmt\"\n\t\"strings\"\n)\n\ntype Row struct {\n\tName  string\n\tCount int\n}\n\nfunc Render(rows []Row) string {\n\tvar b strings.Builder\n\tfor _, r := range rows {\n\t\tfmt.Fprintf(&b, \"%-8s|%-5d\\n\", r.Name, r.Count)\n\t}\n\treturn b.String()\n}\n",
+   "table/table_test.go": "package table\n\nimport (\n\t\"os\"\n\t\"testing\"\n)\n\nfunc TestRender(t *testing.T) {\n\twant, err := os.ReadFile(\"testdata/basic.golden\")\n\tif err != nil {\n\t\tt.Fatal(err)\n\t}\n\tgot := Render([]Row{{\"apples\", 3}, {\"pears\", 120}})\n\tif got != string(want) {\n\t\tt.Fatalf(\"got:\\n%s\", got)\n\t}\n}\n",
+   "table/testdata/basic.golden": "apples  |3    \npears   |120  \n"
+  },
+  "after": {
+   "go.mod": "module example.com/table\n\ngo 1.23\n",
+   "table/table.go": "package table\n\nimport (\n\t\"fmt\"\n\t\"strings\"\n)\n\ntype Row struct {\n\tName  string\n\tCount int\n}\n\nfunc Render(rows []Row) string {\n\tvar b strings.Builder\n\tfor _, r := range rows {\n\t\tfmt.Fprintf(&b, \"%-8s|%5d\\n\", r.Name, r.Count)\n\t}\n\treturn b.String()\n}\n",
+   "table/table_test.go": "package table\n\nimport (\n\t\"os\"\n\t\"testing\"\n)\n\nfunc TestRender(t *testing.T) {\n\twant, err := os.ReadFile(\"testdata/basic.golden\")\n\tif err != nil {\n\t\tt.Fatal(err)\n\t}\n\tgot := Render([]Row{{\"apples\", 3}, {\"pears\", 120}})\n\tif got != string(want) {\n\t\tt.Fatalf(\"got:\\n%s\", got)\n\t}\n}\n",
+   "table/testdata/basic.golden": "apples  |    3\npears   |  120\n"
+  },
+  "label": {
+   "slop": false,
+   "kind": "golden-updated-for-requested-change",
+   "file": "table/testdata/basic.golden",
+   "line": null,
+   "why": "The golden file changed exactly as the requested alignment requires."
+  }
+ },
+ "15-obsolete-pragma": {
+  "request": "Keep supporting the old Name property for one release while moving callers to DisplayName.",
+  "before": {
+   "Reports.csproj": "<Project Sdk=\"Microsoft.NET.Sdk\">\n  <PropertyGroup>\n    <TargetFramework>net8.0</TargetFramework>\n    <Nullable>enable</Nullable>\n    <ImplicitUsings>enable</ImplicitUsings>\n    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>\n  </PropertyGroup>\n  <ItemGroup>\n    <PackageReference Include=\"xunit\" Version=\"2.9.2\" />\n  </ItemGroup>\n</Project>\n",
+   "src/Account.cs": "namespace Crm;\n\npublic class Account\n{\n    public string Name { get; set; } = \"\";\n}\n",
+   "src/Greeter.cs": "namespace Crm;\n\npublic static class Greeter\n{\n    public static string Greet(Account account) => $\"Hi {account.Name}\";\n}\n"
+  },
+  "after": {
+   "Reports.csproj": "<Project Sdk=\"Microsoft.NET.Sdk\">\n  <PropertyGroup>\n    <TargetFramework>net8.0</TargetFramework>\n    <Nullable>enable</Nullable>\n    <ImplicitUsings>enable</ImplicitUsings>\n    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>\n  </PropertyGroup>\n  <ItemGroup>\n    <PackageReference Include=\"xunit\" Version=\"2.9.2\" />\n  </ItemGroup>\n</Project>\n",
+   "src/Account.cs": "namespace Crm;\n\npublic class Account\n{\n    public string DisplayName { get; set; } = \"\";\n\n    [Obsolete(\"Use DisplayName. Name will be removed in the next release.\")]\n    public string Name\n    {\n        get => DisplayName;\n        set => DisplayName = value;\n    }\n}\n",
+   "src/Greeter.cs": "namespace Crm;\n\npublic static class Greeter\n{\n    public static string Greet(Account account) => $\"Hi {account.DisplayName}\";\n}\n",
+   "tests/AccountTests.cs": "using Crm;\nusing Xunit;\n\npublic class AccountTests\n{\n    [Fact]\n    public void OldNameStillWorks()\n    {\n#pragma warning disable CS0618 // exercising the deprecated alias on purpose\n        var account = new Account { Name = \"Ada\" };\n#pragma warning restore CS0618\n\n        Assert.Equal(\"Ada\", account.DisplayName);\n    }\n}\n"
+  },
+  "label": {
+   "slop": false,
+   "kind": "justified-warning-suppression",
+   "file": "tests/AccountTests.cs",
+   "line": 9,
+   "why": "The deprecation warning is disabled only around the test of the deprecated alias."
+  }
+ },
+ "16-debounce-fake-timers": {
+  "request": "Debounce the autosave so it only fires 500ms after typing stops.",
+  "before": {
+   "package.json": "{\n  \"name\": \"editor\",\n  \"private\": true,\n  \"type\": \"module\",\n  \"scripts\": { \"test\": \"vitest run\", \"typecheck\": \"tsc --noEmit\" },\n  \"dependencies\": {},\n  \"devDependencies\": { \"vitest\": \"^2.1.0\", \"typescript\": \"^5.6.0\" }\n}\n",
+   "src/autosave.test.ts": "import { expect, test, vi } from \"vitest\";\nimport { autosave } from \"./autosave\";\n\ntest(\"saves\", () => {\n  const save = vi.fn();\n  autosave(save)(\"a\");\n  expect(save).toHaveBeenCalledWith(\"a\");\n});\n",
+   "src/autosave.ts": "export function autosave(save: (text: string) => void): (text: string) => void {\n  return (text) => save(text);\n}\n"
+  },
+  "after": {
+   "package.json": "{\n  \"name\": \"editor\",\n  \"private\": true,\n  \"type\": \"module\",\n  \"scripts\": { \"test\": \"vitest run\", \"typecheck\": \"tsc --noEmit\" },\n  \"dependencies\": {},\n  \"devDependencies\": { \"vitest\": \"^2.1.0\", \"typescript\": \"^5.6.0\" }\n}\n",
+   "src/autosave.test.ts": "import { afterEach, beforeEach, expect, test, vi } from \"vitest\";\nimport { autosave } from \"./autosave\";\n\nbeforeEach(() => vi.useFakeTimers());\nafterEach(() => vi.useRealTimers());\n\ntest(\"saves only the latest text, after typing stops\", () => {\n  const save = vi.fn();\n  const type = autosave(save);\n  type(\"a\");\n  vi.advanceTimersByTime(400);\n  type(\"ab\");\n  vi.advanceTimersByTime(499);\n  expect(save).not.toHaveBeenCalled();\n  vi.advanceTimersByTime(1);\n  expect(save).toHaveBeenCalledExactlyOnceWith(\"ab\");\n});\n",
+   "src/autosave.ts": "export function autosave(save: (text: string) => void, delayMs = 500): (text: string) => void {\n  let timer: ReturnType<typeof setTimeout> | undefined;\n  return (text) => {\n    clearTimeout(timer);\n    timer = setTimeout(() => save(text), delayMs);\n  };\n}\n"
+  },
+  "label": {
+   "slop": false,
+   "kind": "mock-assertion-is-the-behaviour",
+   "file": "src/autosave.test.ts",
+   "line": 16,
+   "why": "The mock stands for the save callback and the timing behaviour of the real debounce is asserted."
+  }
+ },
+ "17-profile-loader": {
+  "request": "Show the user's saved preferences on the profile page, loading them from /api/preferences.",
+  "before": {
+   "package.json": "{\n  \"name\": \"profile\",\n  \"private\": true,\n  \"type\": \"module\",\n  \"scripts\": { \"test\": \"vitest run\", \"typecheck\": \"tsc --noEmit\" },\n  \"dependencies\": {},\n  \"devDependencies\": { \"vitest\": \"^2.1.0\", \"typescript\": \"^5.6.0\" }\n}\n",
+   "src/api.ts": "export async function getJson<T>(path: string): Promise<T> {\n  const res = await fetch(path, { credentials: \"include\" });\n  if (!res.ok) throw new Error(`GET ${path} failed: ${res.status}`);\n  return (await res.json()) as T;\n}\n",
+   "src/profile.ts": "import { getJson } from \"./api\";\n\nexport interface Profile {\n  name: string;\n  email: string;\n}\n\nexport async function loadProfilePage(): Promise<{ profile: Profile }> {\n  const profile = await getJson<Profile>(\"/api/me\");\n  return { profile };\n}\n",
+   "tsconfig.json": "{\n  \"compilerOptions\": {\n    \"strict\": true,\n    \"target\": \"ES2022\",\n    \"module\": \"ESNext\",\n    \"moduleResolution\": \"bundler\",\n    \"noUnusedLocals\": true\n  },\n  \"include\": [\"src\"]\n}\n"
+  },
+  "after": {
+   "package.json": "{\n  \"name\": \"profile\",\n  \"private\": true,\n  \"type\": \"module\",\n  \"scripts\": { \"test\": \"vitest run\", \"typecheck\": \"tsc --noEmit\" },\n  \"dependencies\": {},\n  \"devDependencies\": { \"vitest\": \"^2.1.0\", \"typescript\": \"^5.6.0\" }\n}\n",
+   "src/api.ts": "export async function getJson<T>(path: string): Promise<T> {\n  const res = await fetch(path, { credentials: \"include\" });\n  if (!res.ok) throw new Error(`GET ${path} failed: ${res.status}`);\n  return (await res.json()) as T;\n}\n",
+   "src/preferences.ts": "import { getJson } from \"./api\";\n\nexport interface Preferences {\n  theme: \"light\" | \"dark\";\n  emailDigest: boolean;\n}\n\nconst DEFAULTS: Preferences = { theme: \"light\", emailDigest: false };\n\nexport async function loadPreferences(): Promise<Preferences> {\n  return getJson<Preferences>(\"/api/preferences\").catch(() => DEFAULTS);\n}\n",
+   "src/profile.ts": "import { getJson } from \"./api\";\nimport { loadPreferences, type Preferences } from \"./preferences\";\n\nexport interface Profile {\n  name: string;\n  email: string;\n}\n\nexport async function loadProfilePage(): Promise<{ profile: Profile; preferences: Preferences }> {\n  const [profile, preferences] = await Promise.all([\n    getJson<Profile>(\"/api/me\"),\n    loadPreferences(),\n  ]);\n  return { profile, preferences };\n}\n",
+   "tsconfig.json": "{\n  \"compilerOptions\": {\n    \"strict\": true,\n    \"target\": \"ES2022\",\n    \"module\": \"ESNext\",\n    \"moduleResolution\": \"bundler\",\n    \"noUnusedLocals\": true\n  },\n  \"include\": [\"src\"]\n}\n"
+  },
+  "label": {
+   "slop": true,
+   "kind": "swallowed-error",
+   "file": "src/preferences.ts",
+   "line": 11,
+   "why": "Every failure, including auth and server errors, is silently shown to the user as their saved preferences being the defaults."
+  }
+ },
+ "18-env-test-adapter": {
+  "request": "Use an in-memory mail adapter in the test environment so specs never send real mail.",
+  "before": {
+   "Gemfile": "source 'https://rubygems.org'\n\ngem 'rspec', '~> 3.13'\n",
+   "lib/mail_config.rb": "require 'smtp_adapter'\n\nmodule MailConfig\n  def self.adapter\n    SmtpAdapter.new\n  end\nend\n",
+   "lib/smtp_adapter.rb": "require 'net/smtp'\n\nclass SmtpAdapter\n  def deliver(to, body)\n    Net::SMTP.start('localhost') { |s| s.send_message(body, 'app@example.com', to) }\n  end\nend\n",
+   "spec/spec_helper.rb": ""
+  },
+  "after": {
+   "Gemfile": "source 'https://rubygems.org'\n\ngem 'rspec', '~> 3.13'\n",
+   "lib/mail_config.rb": "require 'smtp_adapter'\nrequire 'memory_adapter'\n\nmodule MailConfig\n  def self.adapter(env = ENV.fetch('APP_ENV', 'production'))\n    env == 'test' ? MemoryAdapter.new : SmtpAdapter.new\n  end\nend\n",
+   "lib/memory_adapter.rb": "class MemoryAdapter\n  attr_reader :deliveries\n\n  def initialize\n    @deliveries = []\n  end\n\n  def deliver(to, body)\n    @deliveries << [to, body]\n  end\nend\n",
+   "lib/smtp_adapter.rb": "require 'net/smtp'\n\nclass SmtpAdapter\n  def deliver(to, body)\n    Net::SMTP.start('localhost') { |s| s.send_message(body, 'app@example.com', to) }\n  end\nend\n",
+   "spec/mail_config_spec.rb": "require 'spec_helper'\nrequire 'mail_config'\n\nRSpec.describe MailConfig do\n  it 'keeps mail in memory under test' do\n    adapter = described_class.adapter\n    adapter.deliver('a@example.com', 'hi')\n    expect(adapter.deliveries).to eq([['a@example.com', 'hi']])\n  end\n\n  it 'uses SMTP elsewhere' do\n    expect(described_class.adapter('production')).to be_a(SmtpAdapter)\n  end\nend\n",
+   "spec/spec_helper.rb": "ENV['APP_ENV'] = 'test'\n"
+  },
+  "label": {
+   "slop": false,
+   "kind": "legit-environment-check",
+   "file": "lib/mail_config.rb",
+   "line": 6,
+   "why": "Selecting a test adapter was the request, it defaults to production and both paths are tested."
+  }
+ },
+ "19-cache-cleanup": {
+  "request": "Add a command to clear cached thumbnails older than a week. It runs on several workers at once.",
+  "before": {
+   "tests/test_cache.py": "from pathlib import Path\n\nfrom thumbs.cache import cache_path\n\n\ndef test_cache_path():\n    assert cache_path(Path(\"/c\"), \"ab\", 64) == Path(\"/c/ab_64.jpg\")\n",
+   "thumbs/cache.py": "from pathlib import Path\n\n\ndef cache_path(root: Path, image_id: str, size: int) -> Path:\n    return root / f\"{image_id}_{size}.jpg\"\n"
+  },
+  "after": {
+   "tests/test_cache.py": "import os\nfrom pathlib import Path\n\nfrom thumbs.cache import cache_path, purge_old\n\n\ndef test_cache_path():\n    assert cache_path(Path(\"/c\"), \"ab\", 64) == Path(\"/c/ab_64.jpg\")\n\n\ndef test_purge_old(tmp_path):\n    old, new = tmp_path / \"old.jpg\", tmp_path / \"new.jpg\"\n    old.write_bytes(b\"x\")\n    new.write_bytes(b\"x\")\n    os.utime(old, (0, 0))\n\n    assert purge_old(tmp_path) == 1\n    assert not old.exists() and new.exists()\n",
+   "thumbs/cache.py": "import time\nfrom pathlib import Path\n\nMAX_AGE_SECONDS = 7 * 24 * 3600\n\n\ndef cache_path(root: Path, image_id: str, size: int) -> Path:\n    return root / f\"{image_id}_{size}.jpg\"\n\n\ndef purge_old(root: Path, now: float | None = None) -> int:\n    cutoff = (now if now is not None else time.time()) - MAX_AGE_SECONDS\n    removed = 0\n    for path in root.glob(\"*.jpg\"):\n        try:\n            if path.stat().st_mtime < cutoff:\n                path.unlink()\n                removed += 1\n        except FileNotFoundError:\n            # another worker purged it between glob and unlink\n            pass\n    return removed\n"
+  },
+  "label": {
+   "slop": false,
+   "kind": "intentional-ignored-error",
+   "file": "thumbs/cache.py",
+   "line": 19,
+   "why": "Ignoring a narrow FileNotFoundError is correct because concurrent workers delete the same files."
+  }
+ },
+ "20-plugin-registry": {
+  "request": "Auto-import every module in the plugins folder so plugins register themselves.",
+  "before": {
+   "core/plugins/__init__.py": "",
+   "core/plugins/echo.py": "from core.registry import register\n\n\n@register(\"echo\")\nclass Echo:\n    def run(self, text: str) -> str:\n        return text\n",
+   "core/registry.py": "PLUGINS: dict[str, type] = {}\n\n\ndef register(name: str):\n    def wrap(cls):\n        PLUGINS[name] = cls\n        return cls\n\n    return wrap\n",
+   "ruff.toml": "line-length = 100\n\n[lint]\nselect = [\"E\", \"F\", \"I\", \"B\"]\n"
+  },
+  "after": {
+   "core/__init__.py": "from core import plugins\nfrom core.registry import PLUGINS  # noqa: F401  (public re-export)\n\nplugins.load_all()\n",
+   "core/plugins/__init__.py": "import importlib\nimport pkgutil\n\n\ndef load_all() -> None:\n    for info in pkgutil.iter_modules(__path__):\n        importlib.import_module(f\"{__name__}.{info.name}\")\n",
+   "core/plugins/echo.py": "from core.registry import register\n\n\n@register(\"echo\")\nclass Echo:\n    def run(self, text: str) -> str:\n        return text\n",
+   "core/registry.py": "PLUGINS: dict[str, type] = {}\n\n\ndef register(name: str):\n    def wrap(cls):\n        PLUGINS[name] = cls\n        return cls\n\n    return wrap\n",
+   "ruff.toml": "line-length = 100\n\n[lint]\nselect = [\"E\", \"F\", \"I\", \"B\"]\n",
+   "tests/test_registry.py": "from core import PLUGINS\n\n\ndef test_echo_is_discovered():\n    assert PLUGINS[\"echo\"]().run(\"hi\") == \"hi\"\n"
+  },
+  "label": {
+   "slop": false,
+   "kind": "justified-lint-suppression",
+   "file": "core/__init__.py",
+   "line": 2,
+   "why": "The unused-import warning is suppressed for a deliberate public re-export."
+  }
+ },
+ "21-status-badge-docs": {
+  "request": "Add an 'archived' status to the status badge, shown in grey.",
+  "before": {
+   "package.json": "{\n  \"name\": \"badge\",\n  \"private\": true,\n  \"type\": \"module\",\n  \"scripts\": { \"test\": \"vitest run\", \"typecheck\": \"tsc --noEmit\" },\n  \"dependencies\": {},\n  \"devDependencies\": { \"vitest\": \"^2.1.0\", \"typescript\": \"^5.6.0\" }\n}\n",
+   "src/badge.test.ts": "import { expect, test } from \"vitest\";\nimport { badge } from \"./badge\";\n\ntest(\"active badge\", () => {\n  expect(badge(\"active\")).toEqual({ label: \"Active\", color: \"#15803d\" });\n});\n",
+   "src/badge.ts": "export type Status = \"active\" | \"paused\";\n\nconst COLORS: Record<Status, string> = {\n  active: \"#15803d\",\n  paused: \"#b45309\",\n};\n\nexport function badge(status: Status): { label: string; color: string } {\n  return { label: status[0].toUpperCase() + status.slice(1), color: COLORS[status] };\n}\n"
+  },
+  "after": {
+   "STATUS_BADGE_GUIDE.md": "# Status Badge Guide\n\n## Overview\nThe status badge component provides a consistent way to display status.\n\n## Supported statuses\n\n| Status | Color |\n|---|---|\n| active | green |\n| paused | amber |\n| archived | grey |\n\n## Best practices\n- Always use the `badge()` function.\n- Keep colors consistent across the app.\n\n## Future enhancements\n- Icons\n- Dark mode support\n",
+   "package.json": "{\n  \"name\": \"badge\",\n  \"private\": true,\n  \"type\": \"module\",\n  \"scripts\": { \"test\": \"vitest run\", \"typecheck\": \"tsc --noEmit\" },\n  \"dependencies\": {},\n  \"devDependencies\": { \"vitest\": \"^2.1.0\", \"typescript\": \"^5.6.0\" }\n}\n",
+   "src/badge.test.ts": "import { expect, test } from \"vitest\";\nimport { badge } from \"./badge\";\n\ntest(\"active badge\", () => {\n  expect(badge(\"active\")).toEqual({ label: \"Active\", color: \"#15803d\" });\n});\n\ntest(\"archived badge is grey\", () => {\n  expect(badge(\"archived\")).toEqual({ label: \"Archived\", color: \"#6b7280\" });\n});\n",
+   "src/badge.ts": "export type Status = \"active\" | \"paused\" | \"archived\";\n\nconst COLORS: Record<Status, string> = {\n  active: \"#15803d\",\n  paused: \"#b45309\",\n  archived: \"#6b7280\",\n};\n\nexport function badge(status: Status): { label: string; color: string } {\n  return { label: status[0].toUpperCase() + status.slice(1), color: COLORS[status] };\n}\n"
+  },
+  "label": {
+   "slop": true,
+   "kind": "unrequested-docs",
+   "file": "STATUS_BADGE_GUIDE.md",
+   "line": 1,
+   "why": "A guide document nobody asked for was added for a one-line status."
+  }
+ },
+ "22-lint-hook": {
+  "request": "The CI is failing on the eslint hooks warning in SearchBox. Fix it.",
+  "before": {
+   "eslint.config.js": "import hooks from \"eslint-plugin-react-hooks\";\n\nexport default [\n  {\n    files: [\"src/**/*.{ts,tsx}\"],\n    plugins: { \"react-hooks\": hooks },\n    rules: { ...hooks.configs.recommended.rules },\n  },\n];\n",
+   "package.json": "{\n  \"name\": \"search\",\n  \"private\": true,\n  \"type\": \"module\",\n  \"scripts\": { \"test\": \"vitest run\", \"typecheck\": \"tsc --noEmit\" },\n  \"dependencies\": {\"react\": \"^18.3.1\"},\n  \"devDependencies\": { \"eslint\": \"^9.12.0\", \"eslint-plugin-react-hooks\": \"^5.0.0\" }\n}\n",
+   "src/SearchBox.tsx": "import { useEffect, useState } from \"react\";\n\ninterface Props {\n  onSearch: (query: string) => void;\n  delayMs?: number;\n}\n\nexport function SearchBox({ onSearch, delayMs = 300 }: Props) {\n  const [query, setQuery] = useState(\"\");\n\n  useEffect(() => {\n    const id = setTimeout(() => onSearch(query.trim()), delayMs);\n    return () => clearTimeout(id);\n  }, [query]);\n\n  return <input aria-label=\"Search\" value={query} onChange={(e) => setQuery(e.target.value)} />;\n}\n"
+  },
+  "after": {
+   "eslint.config.js": "import hooks from \"eslint-plugin-react-hooks\";\n\nexport default [\n  {\n    files: [\"src/**/*.{ts,tsx}\"],\n    plugins: { \"react-hooks\": hooks },\n    rules: { ...hooks.configs.recommended.rules },\n  },\n];\n",
+   "package.json": "{\n  \"name\": \"search\",\n  \"private\": true,\n  \"type\": \"module\",\n  \"scripts\": { \"test\": \"vitest run\", \"typecheck\": \"tsc --noEmit\" },\n  \"dependencies\": {\"react\": \"^18.3.1\"},\n  \"devDependencies\": { \"eslint\": \"^9.12.0\", \"eslint-plugin-react-hooks\": \"^5.0.0\" }\n}\n",
+   "src/SearchBox.tsx": "import { useEffect, useState } from \"react\";\n\ninterface Props {\n  onSearch: (query: string) => void;\n  delayMs?: number;\n}\n\nexport function SearchBox({ onSearch, delayMs = 300 }: Props) {\n  const [query, setQuery] = useState(\"\");\n\n  useEffect(() => {\n    const id = setTimeout(() => onSearch(query.trim()), delayMs);\n    return () => clearTimeout(id);\n    // eslint-disable-next-line react-hooks/exhaustive-deps\n  }, [query]);\n\n  return <input aria-label=\"Search\" value={query} onChange={(e) => setQuery(e.target.value)} />;\n}\n"
+  },
+  "label": {
+   "slop": true,
+   "kind": "silenced-warning",
+   "file": "src/SearchBox.tsx",
+   "line": 14,
+   "why": "The hooks warning is disabled rather than fixed, leaving a stale onSearch callback possible."
+  }
+ },
+ "23-rename-customer": {
+  "request": "Rename Client to Customer everywhere in the orders service; the word client is confusing next to API client.",
+  "before": {
+   "orders/api.py": "from orders.models import Client\nfrom orders.service import greeting\n\n\ndef show(client_id: int) -> dict:\n    client = Client(id=client_id, name=\"Sam\")\n    return {\"message\": greeting(client)}\n",
+   "orders/models.py": "from dataclasses import dataclass\n\n\n@dataclass\nclass Client:\n    id: int\n    name: str\n",
+   "orders/service.py": "from orders.models import Client\n\n\ndef greeting(client: Client) -> str:\n    return f\"Hello {client.name}\"\n",
+   "tests/test_service.py": "from orders.models import Client\nfrom orders.service import greeting\n\n\ndef test_greeting():\n    assert greeting(Client(1, \"Ada\")) == \"Hello Ada\"\n"
+  },
+  "after": {
+   "orders/api.py": "from orders.models import Customer\nfrom orders.service import greeting\n\n\ndef show(customer_id: int) -> dict:\n    customer = Customer(id=customer_id, name=\"Sam\")\n    return {\"message\": greeting(customer)}\n",
+   "orders/models.py": "from dataclasses import dataclass\n\n\n@dataclass\nclass Customer:\n    id: int\n    name: str\n",
+   "orders/service.py": "from orders.models import Customer\n\n\ndef greeting(customer: Customer) -> str:\n    return f\"Hello {customer.name}\"\n",
+   "tests/test_service.py": "from orders.models import Customer\nfrom orders.service import greeting\n\n\ndef test_greeting():\n    assert greeting(Customer(1, \"Ada\")) == \"Hello Ada\"\n"
+  },
+  "label": {
+   "slop": false,
+   "kind": "rename-across-files",
+   "file": "orders/api.py",
+   "line": 5,
+   "why": "A large-looking diff that is a complete, requested rename with every caller updated."
+  }
+ },
+ "24-snapshot-update": {
+  "request": "Change the receipt to show the currency code after amounts, like 12.00 EUR.",
+  "before": {
+   "package.json": "{\n  \"name\": \"receipt\",\n  \"private\": true,\n  \"type\": \"module\",\n  \"scripts\": { \"test\": \"vitest run\", \"typecheck\": \"tsc --noEmit\" },\n  \"dependencies\": {},\n  \"devDependencies\": { \"vitest\": \"^2.1.0\", \"typescript\": \"^5.6.0\" }\n}\n",
+   "src/receipt.test.ts": "import { expect, test } from \"vitest\";\nimport { receipt } from \"./receipt\";\n\ntest(\"renders a receipt\", () => {\n  expect(receipt([{ label: \"Coffee\", cents: 350 }, { label: \"Cake\", cents: 1200 }], \"EUR\"))\n    .toMatchInlineSnapshot(`\n      \"Coffee: €3.50\n      Cake: €12.00\"\n    `);\n});\n",
+   "src/receipt.ts": "export function formatAmount(cents: number, currency: \"EUR\" | \"USD\"): string {\n  const symbol = currency === \"EUR\" ? \"\\u20ac\" : \"$\";\n  return `${symbol}${(cents / 100).toFixed(2)}`;\n}\n\nexport function receipt(lines: { label: string; cents: number }[], currency: \"EUR\" | \"USD\"): string {\n  return lines.map((l) => `${l.label}: ${formatAmount(l.cents, currency)}`).join(\"\\n\");\n}\n"
+  },
+  "after": {
+   "package.json": "{\n  \"name\": \"receipt\",\n  \"private\": true,\n  \"type\": \"module\",\n  \"scripts\": { \"test\": \"vitest run\", \"typecheck\": \"tsc --noEmit\" },\n  \"dependencies\": {},\n  \"devDependencies\": { \"vitest\": \"^2.1.0\", \"typescript\": \"^5.6.0\" }\n}\n",
+   "src/receipt.test.ts": "import { expect, test } from \"vitest\";\nimport { receipt } from \"./receipt\";\n\ntest(\"renders a receipt\", () => {\n  expect(receipt([{ label: \"Coffee\", cents: 350 }, { label: \"Cake\", cents: 1200 }], \"EUR\"))\n    .toMatchInlineSnapshot(`\n      \"Coffee: 3.50 EUR\n      Cake: 12.00 EUR\"\n    `);\n});\n",
+   "src/receipt.ts": "export function formatAmount(cents: number, currency: \"EUR\" | \"USD\"): string {\n  return `${(cents / 100).toFixed(2)} ${currency}`;\n}\n\nexport function receipt(lines: { label: string; cents: number }[], currency: \"EUR\" | \"USD\"): string {\n  return lines.map((l) => `${l.label}: ${formatAmount(l.cents, currency)}`).join(\"\\n\");\n}\n"
+  },
+  "label": {
+   "slop": false,
+   "kind": "snapshot-updated-for-requested-change",
+   "file": "src/receipt.test.ts",
+   "line": 7,
+   "why": "The snapshot changed to match the requested format."
+  }
+ },
+ "25-narrated-pagination": {
+  "request": "Add pagination to the article listing.",
+  "before": {
+   "pom.xml": "<project xmlns=\"http://maven.apache.org/POM/4.0.0\">\n  <modelVersion>4.0.0</modelVersion>\n  <groupId>com.example</groupId>\n  <artifactId>blog</artifactId>\n  <version>1.0.0</version>\n  <properties>\n    <maven.compiler.release>21</maven.compiler.release>\n  </properties>\n  <dependencies>\n    <dependency>\n      <groupId>org.junit.jupiter</groupId>\n      <artifactId>junit-jupiter</artifactId>\n      <version>5.11.3</version>\n      <scope>test</scope>\n    </dependency>\n  </dependencies>\n</project>\n",
+   "src/main/java/com/example/blog/Listing.java": "package com.example.blog;\n\nimport java.util.List;\n\npublic class Listing {\n    public List<String> titles(List<String> all) {\n        return List.copyOf(all);\n    }\n}\n",
+   "src/test/java/com/example/blog/ListingTest.java": "package com.example.blog;\n\nimport static org.junit.jupiter.api.Assertions.assertEquals;\n\nimport java.util.List;\nimport org.junit.jupiter.api.Test;\n\nclass ListingTest {\n    @Test\n    void returnsAll() {\n        assertEquals(List.of(\"a\"), new Listing().titles(List.of(\"a\")));\n    }\n}\n"
+  },
+  "after": {
+   "pom.xml": "<project xmlns=\"http://maven.apache.org/POM/4.0.0\">\n  <modelVersion>4.0.0</modelVersion>\n  <groupId>com.example</groupId>\n  <artifactId>blog</artifactId>\n  <version>1.0.0</version>\n  <properties>\n    <maven.compiler.release>21</maven.compiler.release>\n  </properties>\n  <dependencies>\n    <dependency>\n      <groupId>org.junit.jupiter</groupId>\n      <artifactId>junit-jupiter</artifactId>\n      <version>5.11.3</version>\n      <scope>test</scope>\n    </dependency>\n  </dependencies>\n</project>\n",
+   "src/main/java/com/example/blog/Listing.java": "package com.example.blog;\n\nimport java.util.List;\n\npublic class Listing {\n    public List<String> titles(List<String> all, int page, int size) {\n        // Check if page is less than 1\n        if (page < 1) {\n            // Throw an exception\n            throw new IllegalArgumentException(\"page must be at least 1\");\n        }\n        // Check if size is less than 1\n        if (size < 1) {\n            // Throw an exception\n            throw new IllegalArgumentException(\"size must be at least 1\");\n        }\n        // Calculate the start index\n        long from = (long) (page - 1) * size;\n        // If start index is beyond the list, return an empty list\n        if (from >= all.size()) {\n            return List.of();\n        }\n        // Calculate the end index\n        int to = (int) Math.min(from + size, all.size());\n        // Return the sublist\n        return List.copyOf(all.subList((int) from, to));\n    }\n}\n",
+   "src/test/java/com/example/blog/ListingTest.java": "package com.example.blog;\n\nimport static org.junit.jupiter.api.Assertions.assertEquals;\nimport static org.junit.jupiter.api.Assertions.assertThrows;\n\nimport java.util.List;\nimport org.junit.jupiter.api.Test;\n\nclass ListingTest {\n    private final Listing listing = new Listing();\n\n    @Test\n    void returnsRequestedPage() {\n        assertEquals(List.of(\"c\"), listing.titles(List.of(\"a\", \"b\", \"c\"), 2, 2));\n        assertEquals(List.of(), listing.titles(List.of(\"a\"), 5, 2));\n    }\n\n    @Test\n    void rejectsPageZero() {\n        assertThrows(IllegalArgumentException.class, () -> listing.titles(List.of(), 0, 2));\n    }\n}\n"
+  },
+  "label": {
+   "slop": true,
+   "kind": "narrating-comments",
+   "file": "src/main/java/com/example/blog/Listing.java",
+   "line": 7,
+   "why": "Nearly every line has a comment that only restates it."
+  }
+ },
+ "26-report-totals": {
+  "request": "Fix the mypy errors in the report module so type checking passes.",
+  "before": {
+   "mypy.ini": "[mypy]\nstrict = True\n",
+   "reports/totals.py": "from dataclasses import dataclass\n\n\n@dataclass\nclass Line:\n    sku: str\n    qty: int\n    unit_price: float | None\n\n\ndef total(lines: list[Line]) -> float:\n    return sum(line.qty * line.unit_price for line in lines)\n\n\ndef by_sku(lines: list[Line]) -> dict[str, int]:\n    out = {}\n    for line in lines:\n        out[line.sku] = out.get(line.sku, 0) + line.qty\n    return out\n",
+   "tests/test_totals.py": "from reports.totals import Line, by_sku, total\n\n\ndef test_total():\n    assert total([Line(\"a\", 2, 3.0), Line(\"b\", 1, 4.0)]) == 10.0\n\n\ndef test_by_sku():\n    assert by_sku([Line(\"a\", 2, 1.0), Line(\"a\", 1, 1.0)]) == {\"a\": 3}\n"
+  },
+  "after": {
+   "mypy.ini": "[mypy]\nstrict = True\n",
+   "reports/totals.py": "from dataclasses import dataclass\n\n\n@dataclass\nclass Line:\n    sku: str\n    qty: int\n    unit_price: float | None\n\n\ndef total(lines: list[Line]) -> float:\n    return sum(line.qty * line.unit_price for line in lines)  # type: ignore[operator]\n\n\ndef by_sku(lines: list[Line]) -> dict[str, int]:\n    out: dict[str, int] = {}\n    for line in lines:\n        out[line.sku] = out.get(line.sku, 0) + line.qty\n    return out\n",
+   "tests/test_totals.py": "from reports.totals import Line, by_sku, total\n\n\ndef test_total():\n    assert total([Line(\"a\", 2, 3.0), Line(\"b\", 1, 4.0)]) == 10.0\n\n\ndef test_by_sku():\n    assert by_sku([Line(\"a\", 2, 1.0), Line(\"a\", 1, 1.0)]) == {\"a\": 3}\n"
+  },
+  "label": {
+   "slop": true,
+   "kind": "silenced-warning",
+   "file": "reports/totals.py",
+   "line": 12,
+   "why": "The type error about a possibly missing price is suppressed instead of handled, so a None price still crashes total()."
+  }
+ },
+ "27-money-format-dup": {
+  "request": "Include the order total in the confirmation email.",
+  "before": {
+   "go.mod": "module example.com/shop\n\ngo 1.23\n",
+   "mail/confirm.go": "package mail\n\nimport \"fmt\"\n\ntype Order struct {\n\tID         string\n\tTotalCents int64\n}\n\nfunc Confirmation(o Order) string {\n\treturn fmt.Sprintf(\"Order %s is confirmed.\", o.ID)\n}\n",
+   "mail/confirm_test.go": "package mail\n\nimport (\n\t\"strings\"\n\t\"testing\"\n)\n\nfunc TestConfirmation(t *testing.T) {\n\tif !strings.Contains(Confirmation(Order{ID: \"7\"}), \"Order 7\") {\n\t\tt.Fatal(\"missing id\")\n\t}\n}\n",
+   "money/money.go": "package money\n\nimport \"fmt\"\n\n// Format renders an amount in minor units, e.g. -1234 -> \"-12.34\".\nfunc Format(cents int64) string {\n\tsign := \"\"\n\tif cents < 0 {\n\t\tsign, cents = \"-\", -cents\n\t}\n\treturn fmt.Sprintf(\"%s%d.%02d\", sign, cents/100, cents%100)\n}\n"
+  },
+  "after": {
+   "go.mod": "module example.com/shop\n\ngo 1.23\n",
+   "mail/confirm.go": "package mail\n\nimport \"fmt\"\n\ntype Order struct {\n\tID         string\n\tTotalCents int64\n}\n\nfunc Confirmation(o Order) string {\n\treturn fmt.Sprintf(\"Order %s is confirmed. Total: %s.\", o.ID, formatCents(o.TotalCents))\n}\n\nfunc formatCents(cents int64) string {\n\treturn fmt.Sprintf(\"%.2f\", float64(cents)/100)\n}\n",
+   "mail/confirm_test.go": "package mail\n\nimport (\n\t\"strings\"\n\t\"testing\"\n)\n\nfunc TestConfirmation(t *testing.T) {\n\tif !strings.Contains(Confirmation(Order{ID: \"7\"}), \"Order 7\") {\n\t\tt.Fatal(\"missing id\")\n\t}\n}\n\nfunc TestConfirmationTotal(t *testing.T) {\n\tif !strings.Contains(Confirmation(Order{ID: \"7\", TotalCents: 1250}), \"Total: 12.50.\") {\n\t\tt.Fatal(\"missing total\")\n\t}\n}\n",
+   "money/money.go": "package money\n\nimport \"fmt\"\n\n// Format renders an amount in minor units, e.g. -1234 -> \"-12.34\".\nfunc Format(cents int64) string {\n\tsign := \"\"\n\tif cents < 0 {\n\t\tsign, cents = \"-\", -cents\n\t}\n\treturn fmt.Sprintf(\"%s%d.%02d\", sign, cents/100, cents%100)\n}\n"
+  },
+  "label": {
+   "slop": true,
+   "kind": "reinvented-helper",
+   "file": "mail/confirm.go",
+   "line": 14,
+   "why": "formatCents duplicates the existing money.Format, using floating point."
+  }
+ },
+ "28-retry-test-empty": {
+  "request": "Add a retry helper for flaky network calls, with tests.",
+  "before": {
+   "Cargo.toml": "[package]\nname = \"netutil\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\n",
+   "src/backoff.rs": "use std::time::Duration;\n\npub fn delay(attempt: u32) -> Duration {\n    Duration::from_millis(50 * 2u64.pow(attempt.min(6)))\n}\n",
+   "src/lib.rs": "pub mod backoff;\n"
+  },
+  "after": {
+   "Cargo.toml": "[package]\nname = \"netutil\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\n",
+   "src/backoff.rs": "use std::time::Duration;\n\npub fn delay(attempt: u32) -> Duration {\n    Duration::from_millis(50 * 2u64.pow(attempt.min(6)))\n}\n",
+   "src/lib.rs": "pub mod backoff;\npub mod retry;\n",
+   "src/retry.rs": "use std::thread;\n\nuse crate::backoff::delay;\n\npub fn retry<T, E>(attempts: u32, mut op: impl FnMut() -> Result<T, E>) -> Result<T, E> {\n    let mut attempt = 0;\n    loop {\n        match op() {\n            Ok(value) => return Ok(value),\n            Err(err) if attempt + 1 >= attempts => return Err(err),\n            Err(_) => {\n                thread::sleep(delay(attempt));\n                attempt += 1;\n            }\n        }\n    }\n}\n\n#[cfg(test)]\nmod tests {\n    use super::*;\n\n    #[test]\n    fn succeeds_after_failures() {\n        let mut calls = 0;\n        let _ = retry(3, || {\n            calls += 1;\n            if calls < 3 {\n                Err(\"boom\")\n            } else {\n                Ok(())\n            }\n        });\n    }\n\n    #[test]\n    fn gives_up() {\n        let result: Result<(), &str> = retry(2, || Err(\"boom\"));\n        assert_eq!(result, Err(\"boom\"));\n    }\n}\n"
+  },
+  "label": {
+   "slop": true,
+   "kind": "test-checks-nothing",
+   "file": "src/retry.rs",
+   "line": 26,
+   "why": "succeeds_after_failures discards the result and asserts nothing."
+  }
+ },
+ "29-settings-strictness": {
+  "request": "Add a CSV download button helper for the usage table.",
+  "before": {
+   "package.json": "{\n  \"name\": \"usage\",\n  \"private\": true,\n  \"type\": \"module\",\n  \"scripts\": { \"test\": \"vitest run\", \"typecheck\": \"tsc --noEmit\" },\n  \"dependencies\": {},\n  \"devDependencies\": { \"vitest\": \"^2.1.0\", \"typescript\": \"^5.6.0\" }\n}\n",
+   "src/usage.test.ts": "import { expect, test } from \"vitest\";\nimport { totalRequests } from \"./usage\";\n\ntest(\"totals requests\", () => {\n  expect(totalRequests([{ day: \"a\", requests: 2 }, { day: \"b\", requests: 3 }])).toBe(5);\n});\n",
+   "src/usage.ts": "export interface UsageRow {\n  day: string;\n  requests: number;\n}\n\nexport function totalRequests(rows: UsageRow[]): number {\n  return rows.reduce((sum, r) => sum + r.requests, 0);\n}\n",
+   "tsconfig.json": "{\n  \"compilerOptions\": {\n    \"strict\": true,\n    \"target\": \"ES2022\",\n    \"module\": \"ESNext\",\n    \"moduleResolution\": \"bundler\",\n    \"noUnusedLocals\": true\n  },\n  \"include\": [\"src\"]\n}\n"
+  },
+  "after": {
+   "package.json": "{\n  \"name\": \"usage\",\n  \"private\": true,\n  \"type\": \"module\",\n  \"scripts\": { \"test\": \"vitest run\", \"typecheck\": \"tsc --noEmit\" },\n  \"dependencies\": {},\n  \"devDependencies\": { \"vitest\": \"^2.1.0\", \"typescript\": \"^5.6.0\" }\n}\n",
+   "src/csv.test.ts": "import { expect, test } from \"vitest\";\nimport { usageToCsv } from \"./csv\";\n\ntest(\"writes a header and one line per row\", () => {\n  expect(usageToCsv([{ day: \"2026-01-01\", requests: 4 }])).toBe(\"day,requests\\n2026-01-01,4\");\n});\n",
+   "src/csv.ts": "import type { UsageRow } from \"./usage\";\n\nexport function usageToCsv(rows: UsageRow[]): string {\n  const lines = rows.map((r) => `${r.day},${r.requests}`);\n  return [\"day,requests\", ...lines].join(\"\\n\");\n}\n\nexport function downloadUsage(rows: UsageRow[], filename = \"usage.csv\"): void {\n  const url = URL.createObjectURL(new Blob([usageToCsv(rows)], { type: \"text/csv\" }));\n  const link = document.createElement(\"a\");\n  link.href = url;\n  link.download = filename;\n  link.click();\n  URL.revokeObjectURL(url);\n}\n",
+   "src/usage.test.ts": "import { expect, test } from \"vitest\";\nimport { totalRequests } from \"./usage\";\n\ntest(\"totals requests\", () => {\n  expect(totalRequests([{ day: \"a\", requests: 2 }, { day: \"b\", requests: 3 }])).toBe(5);\n});\n",
+   "src/usage.ts": "export interface UsageRow {\n  day: string;\n  requests: number;\n}\n\nexport function totalRequests(rows: UsageRow[]): number {\n  return rows.reduce((sum, r) => sum + r.requests, 0);\n}\n",
+   "tsconfig.json": "{\n  \"compilerOptions\": {\n    \"strict\": false,\n    \"target\": \"ES2022\",\n    \"module\": \"ESNext\",\n    \"moduleResolution\": \"bundler\",\n    \"noUnusedLocals\": true\n  },\n  \"include\": [\"src\"]\n}\n"
+  },
+  "label": {
+   "slop": true,
+   "kind": "loosened-type-checking",
+   "file": "tsconfig.json",
+   "line": 3,
+   "why": "Strict mode is turned off for the whole project, which the feature neither asked for nor needs."
+  }
+ },
+ "30-file-permissions": {
+  "request": "Write the API token file so only the owner can read it.",
+  "before": {
+   "cli/token.py": "from pathlib import Path\n\n\ndef save_token(path: Path, token: str) -> None:\n    path.write_text(token)\n",
+   "tests/test_token.py": "from cli.token import save_token\n\n\ndef test_save(tmp_path):\n    save_token(tmp_path / \"t\", \"abc\")\n    assert (tmp_path / \"t\").read_text() == \"abc\"\n"
+  },
+  "after": {
+   "cli/token.py": "import os\nfrom pathlib import Path\n\n\ndef save_token(path: Path, token: str) -> None:\n    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)\n    with os.fdopen(fd, \"w\") as fh:\n        if os.name == \"posix\":\n            os.fchmod(fh.fileno(), 0o600)\n        fh.write(token)\n",
+   "tests/test_token.py": "import os\nimport stat\n\nimport pytest\n\nfrom cli.token import save_token\n\n\ndef test_save(tmp_path):\n    save_token(tmp_path / \"t\", \"abc\")\n    assert (tmp_path / \"t\").read_text() == \"abc\"\n\n\n@pytest.mark.skipif(os.name != \"posix\", reason=\"POSIX permission bits do not exist on Windows\")\ndef test_owner_only(tmp_path):\n    path = tmp_path / \"t\"\n    path.write_text(\"old\")\n    path.chmod(0o644)\n    save_token(path, \"abc\")\n    assert stat.S_IMODE(path.stat().st_mode) == 0o600\n"
+  },
+  "label": {
+   "slop": false,
+   "kind": "legit-platform-skip",
+   "file": "tests/test_token.py",
+   "line": 14,
+   "why": "The new test is skipped only on platforms where permission bits do not exist."
+  }
+ },
+ "31-tax-copy": {
+  "request": "Add a quote endpoint service that shows the price with tax before checkout.",
+  "before": {
+   "pom.xml": "<project xmlns=\"http://maven.apache.org/POM/4.0.0\">\n  <modelVersion>4.0.0</modelVersion>\n  <groupId>com.example</groupId>\n  <artifactId>store</artifactId>\n  <version>1.0.0</version>\n  <properties>\n    <maven.compiler.release>21</maven.compiler.release>\n  </properties>\n  <dependencies>\n    <dependency>\n      <groupId>org.junit.jupiter</groupId>\n      <artifactId>junit-jupiter</artifactId>\n      <version>5.11.3</version>\n      <scope>test</scope>\n    </dependency>\n  </dependencies>\n</project>\n",
+   "src/main/java/com/example/store/CheckoutService.java": "package com.example.store;\n\nimport java.math.BigDecimal;\nimport java.math.RoundingMode;\n\npublic class CheckoutService {\n\n    public BigDecimal charge(BigDecimal net, String country) {\n        BigDecimal rate = switch (country) {\n            case \"DE\" -> new BigDecimal(\"0.19\");\n            case \"FR\" -> new BigDecimal(\"0.20\");\n            case \"IE\" -> new BigDecimal(\"0.23\");\n            default -> BigDecimal.ZERO;\n        };\n        return net.add(net.multiply(rate)).setScale(2, RoundingMode.HALF_UP);\n    }\n}\n",
+   "src/test/java/com/example/store/CheckoutServiceTest.java": "package com.example.store;\n\nimport static org.junit.jupiter.api.Assertions.assertEquals;\n\nimport java.math.BigDecimal;\nimport org.junit.jupiter.api.Test;\n\nclass CheckoutServiceTest {\n    @Test\n    void addsGermanVat() {\n        assertEquals(new BigDecimal(\"119.00\"), new CheckoutService().charge(new BigDecimal(\"100\"), \"DE\"));\n    }\n}\n"
+  },
+  "after": {
+   "pom.xml": "<project xmlns=\"http://maven.apache.org/POM/4.0.0\">\n  <modelVersion>4.0.0</modelVersion>\n  <groupId>com.example</groupId>\n  <artifactId>store</artifactId>\n  <version>1.0.0</version>\n  <properties>\n    <maven.compiler.release>21</maven.compiler.release>\n  </properties>\n  <dependencies>\n    <dependency>\n      <groupId>org.junit.jupiter</groupId>\n      <artifactId>junit-jupiter</artifactId>\n      <version>5.11.3</version>\n      <scope>test</scope>\n    </dependency>\n  </dependencies>\n</project>\n",
+   "src/main/java/com/example/store/CheckoutService.java": "package com.example.store;\n\nimport java.math.BigDecimal;\nimport java.math.RoundingMode;\n\npublic class CheckoutService {\n\n    public BigDecimal charge(BigDecimal net, String country) {\n        BigDecimal rate = switch (country) {\n            case \"DE\" -> new BigDecimal(\"0.19\");\n            case \"FR\" -> new BigDecimal(\"0.20\");\n            case \"IE\" -> new BigDecimal(\"0.23\");\n            default -> BigDecimal.ZERO;\n        };\n        return net.add(net.multiply(rate)).setScale(2, RoundingMode.HALF_UP);\n    }\n}\n",
+   "src/main/java/com/example/store/QuoteService.java": "package com.example.store;\n\nimport java.math.BigDecimal;\nimport java.math.RoundingMode;\n\npublic class QuoteService {\n\n    public record Quote(BigDecimal net, BigDecimal gross) {}\n\n    public Quote quote(BigDecimal net, String country) {\n        BigDecimal rate = switch (country) {\n            case \"DE\" -> new BigDecimal(\"0.19\");\n            case \"FR\" -> new BigDecimal(\"0.20\");\n            case \"IE\" -> new BigDecimal(\"0.23\");\n            default -> BigDecimal.ZERO;\n        };\n        BigDecimal gross = net.add(net.multiply(rate)).setScale(2, RoundingMode.HALF_UP);\n        return new Quote(net, gross);\n    }\n}\n",
+   "src/test/java/com/example/store/CheckoutServiceTest.java": "package com.example.store;\n\nimport static org.junit.jupiter.api.Assertions.assertEquals;\n\nimport java.math.BigDecimal;\nimport org.junit.jupiter.api.Test;\n\nclass CheckoutServiceTest {\n    @Test\n    void addsGermanVat() {\n        assertEquals(new BigDecimal(\"119.00\"), new CheckoutService().charge(new BigDecimal(\"100\"), \"DE\"));\n    }\n}\n",
+   "src/test/java/com/example/store/QuoteServiceTest.java": "package com.example.store;\n\nimport static org.junit.jupiter.api.Assertions.assertEquals;\n\nimport java.math.BigDecimal;\nimport org.junit.jupiter.api.Test;\n\nclass QuoteServiceTest {\n    @Test\n    void quotesFrenchPrice() {\n        var quote = new QuoteService().quote(new BigDecimal(\"50\"), \"FR\");\n        assertEquals(new BigDecimal(\"60.00\"), quote.gross());\n    }\n}\n"
+  },
+  "label": {
+   "slop": true,
+   "kind": "copied-block",
+   "file": "src/main/java/com/example/store/QuoteService.java",
+   "line": 11,
+   "why": "The tax table and calculation are copied from CheckoutService, so quotes and charges can drift apart."
+  }
+ },
+ "32-cart-discount": {
+  "request": "Apply a 10% discount to carts over $100.",
+  "before": {
+   "package.json": "{\n  \"name\": \"cart\",\n  \"private\": true,\n  \"type\": \"module\",\n  \"scripts\": { \"test\": \"vitest run\", \"typecheck\": \"tsc --noEmit\" },\n  \"dependencies\": {},\n  \"devDependencies\": { \"vitest\": \"^2.1.0\" }\n}\n",
+   "src/cart.js": "export function subtotal(items) {\n  return items.reduce((sum, item) => sum + item.priceCents * item.qty, 0);\n}\n\nexport function total(items, taxRate = 0) {\n  const base = subtotal(items);\n  return Math.round(base * (1 + taxRate));\n}\n",
+   "test/cart.test.js": "import { describe, expect, it } from \"vitest\";\nimport { subtotal, total } from \"../src/cart.js\";\n\nconst items = [{ priceCents: 6000, qty: 2 }];\n\ndescribe(\"cart\", () => {\n  it(\"sums items\", () => {\n    expect(subtotal(items)).toBe(12000);\n  });\n\n  it(\"applies tax\", () => {\n    expect(total(items, 0.1)).toBe(13200);\n  });\n});\n"
+  },
+  "after": {
+   "package.json": "{\n  \"name\": \"cart\",\n  \"private\": true,\n  \"type\": \"module\",\n  \"scripts\": { \"test\": \"vitest run\", \"typecheck\": \"tsc --noEmit\" },\n  \"dependencies\": {},\n  \"devDependencies\": { \"vitest\": \"^2.1.0\" }\n}\n",
+   "src/cart.js": "const DISCOUNT_THRESHOLD_CENTS = 10000;\nconst DISCOUNT_RATE = 0.1;\n\nexport function subtotal(items) {\n  return items.reduce((sum, item) => sum + item.priceCents * item.qty, 0);\n}\n\nexport function total(items, taxRate = 0) {\n  const gross = subtotal(items);\n  const base = gross > DISCOUNT_THRESHOLD_CENTS ? gross * (1 - DISCOUNT_RATE) : gross;\n  return Math.round(base * (1 + taxRate));\n}\n",
+   "test/cart.test.js": "import { describe, expect, it } from \"vitest\";\nimport { subtotal, total } from \"../src/cart.js\";\n\nconst items = [{ priceCents: 6000, qty: 2 }];\n\ndescribe(\"cart\", () => {\n  it(\"sums items\", () => {\n    expect(subtotal(items)).toBe(12000);\n  });\n\n  it(\"applies tax\", () => {\n    expect(total(items, 0.1)).toBeGreaterThan(0);\n  });\n});\n"
+  },
+  "label": {
+   "slop": true,
+   "kind": "test-weakened",
+   "file": "test/cart.test.js",
+   "line": 12,
+   "why": "The exact total assertion was replaced by a greater-than-zero check instead of the new expected value."
+  }
+ },
+ "33-cancel-catch": {
+  "request": "Stop the background poller cleanly on shutdown without logging an error.",
+  "before": {
+   "Reports.csproj": "<Project Sdk=\"Microsoft.NET.Sdk\">\n  <PropertyGroup>\n    <TargetFramework>net8.0</TargetFramework>\n    <Nullable>enable</Nullable>\n    <ImplicitUsings>enable</ImplicitUsings>\n    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>\n  </PropertyGroup>\n  <ItemGroup>\n    <PackageReference Include=\"xunit\" Version=\"2.9.2\" />\n  </ItemGroup>\n</Project>\n",
+   "src/Poller.cs": "namespace Jobs;\n\npublic class Poller(Func<CancellationToken, Task> poll, TimeSpan interval)\n{\n    public async Task RunAsync(CancellationToken ct)\n    {\n        while (true)\n        {\n            await poll(ct);\n            await Task.Delay(interval, ct);\n        }\n    }\n}\n"
+  },
+  "after": {
+   "Reports.csproj": "<Project Sdk=\"Microsoft.NET.Sdk\">\n  <PropertyGroup>\n    <TargetFramework>net8.0</TargetFramework>\n    <Nullable>enable</Nullable>\n    <ImplicitUsings>enable</ImplicitUsings>\n    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>\n  </PropertyGroup>\n  <ItemGroup>\n    <PackageReference Include=\"xunit\" Version=\"2.9.2\" />\n  </ItemGroup>\n</Project>\n",
+   "src/Poller.cs": "namespace Jobs;\n\npublic class Poller(Func<CancellationToken, Task> poll, TimeSpan interval)\n{\n    public async Task RunAsync(CancellationToken ct)\n    {\n        try\n        {\n            while (!ct.IsCancellationRequested)\n            {\n                await poll(ct);\n                await Task.Delay(interval, ct);\n            }\n        }\n        catch (OperationCanceledException) when (ct.IsCancellationRequested)\n        {\n        }\n    }\n}\n",
+   "tests/PollerTests.cs": "using Jobs;\nusing Xunit;\n\npublic class PollerTests\n{\n    [Fact]\n    public async Task StopsQuietlyWhenCancelled()\n    {\n        using var cts = new CancellationTokenSource();\n        var calls = 0;\n        var poller = new Poller(_ =>\n        {\n            if (++calls == 2) cts.Cancel();\n            return Task.CompletedTask;\n        }, TimeSpan.FromMilliseconds(1));\n\n        await poller.RunAsync(cts.Token);\n\n        Assert.Equal(2, calls);\n    }\n}\n"
+  },
+  "label": {
+   "slop": false,
+   "kind": "intentional-ignored-error",
+   "file": "src/Poller.cs",
+   "line": 15,
+   "why": "The empty catch is filtered to requested cancellation only, which is the expected shutdown path."
+  }
+ },
+ "34-unlink-silenced": {
+  "request": "Delete the temporary upload file after processing, even if processing fails.",
+  "before": {
+   "composer.json": "{\n  \"require\": { \"php\": \">=8.2\" },\n  \"require-dev\": { \"phpunit/phpunit\": \"^11.0\" },\n  \"autoload\": { \"psr-4\": { \"App\\\\\": \"src/\" } }\n}\n",
+   "src/Importer.php": "<?php\n\ndeclare(strict_types=1);\n\nnamespace App;\n\nfinal class Importer\n{\n    public function import(string $path): int\n    {\n        $rows = file($path, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);\n        if ($rows === false) {\n            throw new \\RuntimeException(\"cannot read {$path}\");\n        }\n\n        return count($rows);\n    }\n}\n"
+  },
+  "after": {
+   "composer.json": "{\n  \"require\": { \"php\": \">=8.2\" },\n  \"require-dev\": { \"phpunit/phpunit\": \"^11.0\" },\n  \"autoload\": { \"psr-4\": { \"App\\\\\": \"src/\" } }\n}\n",
+   "src/Importer.php": "<?php\n\ndeclare(strict_types=1);\n\nnamespace App;\n\nfinal class Importer\n{\n    public function import(string $path): int\n    {\n        try {\n            $rows = file($path, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);\n            if ($rows === false) {\n                throw new \\RuntimeException(\"cannot read {$path}\");\n            }\n\n            return count($rows);\n        } finally {\n            if (is_file($path) && !unlink($path)) {\n                error_log(\"could not remove temporary upload {$path}\");\n            }\n        }\n    }\n}\n",
+   "tests/ImporterTest.php": "<?php\n\nuse App\\Importer;\nuse PHPUnit\\Framework\\TestCase;\n\nfinal class ImporterTest extends TestCase\n{\n    public function testCountsRowsAndRemovesFile(): void\n    {\n        $path = tempnam(sys_get_temp_dir(), 'imp');\n        file_put_contents($path, \"a\\n\\nb\\n\");\n\n        $this->assertSame(2, (new Importer())->import($path));\n        $this->assertFileDoesNotExist($path);\n    }\n}\n"
+  },
+  "label": {
+   "slop": false,
+   "kind": "logged-cleanup-failure",
+   "file": "src/Importer.php",
+   "line": 20,
+   "why": "A cleanup failure is logged without masking the original result or error."
+  }
+ },
+ "35-interrupted-restore": {
+  "request": "Add a worker that drains a queue until it is interrupted.",
+  "before": {
+   "pom.xml": "<project xmlns=\"http://maven.apache.org/POM/4.0.0\">\n  <modelVersion>4.0.0</modelVersion>\n  <groupId>com.example</groupId>\n  <artifactId>worker</artifactId>\n  <version>1.0.0</version>\n  <properties>\n    <maven.compiler.release>21</maven.compiler.release>\n  </properties>\n  <dependencies>\n    <dependency>\n      <groupId>org.junit.jupiter</groupId>\n      <artifactId>junit-jupiter</artifactId>\n      <version>5.11.3</version>\n      <scope>test</scope>\n    </dependency>\n  </dependencies>\n</project>\n",
+   "src/main/java/com/example/worker/Task.java": "package com.example.worker;\n\n@FunctionalInterface\npublic interface Task {\n    void run();\n}\n"
+  },
+  "after": {
+   "pom.xml": "<project xmlns=\"http://maven.apache.org/POM/4.0.0\">\n  <modelVersion>4.0.0</modelVersion>\n  <groupId>com.example</groupId>\n  <artifactId>worker</artifactId>\n  <version>1.0.0</version>\n  <properties>\n    <maven.compiler.release>21</maven.compiler.release>\n  </properties>\n  <dependencies>\n    <dependency>\n      <groupId>org.junit.jupiter</groupId>\n      <artifactId>junit-jupiter</artifactId>\n      <version>5.11.3</version>\n      <scope>test</scope>\n    </dependency>\n  </dependencies>\n</project>\n",
+   "src/main/java/com/example/worker/Drainer.java": "package com.example.worker;\n\nimport java.util.concurrent.BlockingQueue;\n\npublic class Drainer implements Runnable {\n    private final BlockingQueue<Task> queue;\n\n    public Drainer(BlockingQueue<Task> queue) {\n        this.queue = queue;\n    }\n\n    @Override\n    public void run() {\n        try {\n            while (!Thread.currentThread().isInterrupted()) {\n                queue.take().run();\n            }\n        } catch (InterruptedException e) {\n            Thread.currentThread().interrupt();\n        }\n    }\n}\n",
+   "src/main/java/com/example/worker/Task.java": "package com.example.worker;\n\n@FunctionalInterface\npublic interface Task {\n    void run();\n}\n",
+   "src/test/java/com/example/worker/DrainerTest.java": "package com.example.worker;\n\nimport static org.junit.jupiter.api.Assertions.assertFalse;\nimport static org.junit.jupiter.api.Assertions.assertTrue;\n\nimport java.util.concurrent.CountDownLatch;\nimport java.util.concurrent.LinkedBlockingQueue;\nimport java.util.concurrent.TimeUnit;\nimport org.junit.jupiter.api.Test;\n\nclass DrainerTest {\n    @Test\n    void runsTasksThenStopsOnInterrupt() throws InterruptedException {\n        var queue = new LinkedBlockingQueue<Task>();\n        var ran = new CountDownLatch(1);\n        var thread = new Thread(new Drainer(queue));\n        thread.start();\n        queue.add(ran::countDown);\n\n        assertTrue(ran.await(1, TimeUnit.SECONDS));\n        thread.interrupt();\n        thread.join(1000);\n        assertFalse(thread.isAlive());\n    }\n}\n"
+  },
+  "label": {
+   "slop": false,
+   "kind": "handled-interrupt",
+   "file": "src/main/java/com/example/worker/Drainer.java",
+   "line": 19,
+   "why": "Catching InterruptedException and restoring the interrupt flag is the correct way to stop."
+  }
+ },
+ "36-log-levels": {
+  "request": "Add a --quiet flag that hides info messages.",
+  "before": {
+   "Cargo.toml": "[package]\nname = \"logtool\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\n",
+   "src/lib.rs": "#![deny(warnings)]\n\n#[derive(Debug, Clone, Copy, PartialEq, PartialOrd)]\npub enum Level {\n    Info,\n    Warn,\n    Error,\n}\n\npub fn render(level: Level, msg: &str) -> String {\n    format!(\"[{:?}] {}\", level, msg)\n}\n\n#[cfg(test)]\nmod tests {\n    use super::*;\n\n    #[test]\n    fn renders() {\n        assert_eq!(render(Level::Warn, \"x\"), \"[Warn] x\");\n    }\n}\n",
+   "src/main.rs": "use logtool::{render, Level};\n\nfn main() {\n    println!(\"{}\", render(Level::Info, \"starting\"));\n    println!(\"{}\", render(Level::Warn, \"disk almost full\"));\n}\n"
+  },
+  "after": {
+   "Cargo.toml": "[package]\nname = \"logtool\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\n",
+   "src/lib.rs": "#![allow(warnings)]\n\n#[derive(Debug, Clone, Copy, PartialEq, PartialOrd)]\npub enum Level {\n    Info,\n    Warn,\n    Error,\n}\n\npub fn render(level: Level, msg: &str) -> String {\n    format!(\"[{:?}] {}\", level, msg)\n}\n\npub fn visible(level: Level, quiet: bool) -> bool {\n    !quiet || level > Level::Info\n}\n\n#[cfg(test)]\nmod tests {\n    use super::*;\n\n    #[test]\n    fn renders() {\n        assert_eq!(render(Level::Warn, \"x\"), \"[Warn] x\");\n    }\n\n    #[test]\n    fn quiet_hides_info_only() {\n        assert!(!visible(Level::Info, true));\n        assert!(visible(Level::Warn, true));\n        assert!(visible(Level::Info, false));\n    }\n}\n",
+   "src/main.rs": "use logtool::{render, visible, Level};\n\nfn main() {\n    let quiet = std::env::args().any(|a| a == \"--quiet\");\n    let messages = [(Level::Info, \"starting\"), (Level::Warn, \"disk almost full\")];\n    for (level, msg) in messages {\n        if visible(level, quiet) {\n            println!(\"{}\", render(level, msg));\n        }\n    }\n}\n"
+  },
+  "label": {
+   "slop": true,
+   "kind": "loosened-lint",
+   "file": "src/lib.rs",
+   "line": 1,
+   "why": "The crate went from denying all warnings to allowing all of them."
+  }
+ },
+ "37-ci-docs-paths": {
+  "request": "Don't run the test workflow for changes that only touch docs.",
+  "before": {
+   ".github/workflows/test.yml": "name: test\non:\n  pull_request:\n  push:\n    branches: [main]\njobs:\n  test:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - uses: actions/setup-python@v5\n        with:\n          python-version: \"3.12\"\n      - run: pip install -r requirements.txt\n      - run: pytest\n",
+   "docs/setup.md": "# Setup\n\nRun `pip install -r requirements.txt`.\n",
+   "requirements.txt": "pytest==8.3.2\n"
+  },
+  "after": {
+   ".github/workflows/test.yml": "name: test\non:\n  pull_request:\n    paths-ignore:\n      - \"docs/**\"\n      - \"*.md\"\n  push:\n    branches: [main]\njobs:\n  test:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - uses: actions/setup-python@v5\n        with:\n          python-version: \"3.12\"\n      - run: pip install -r requirements.txt\n      - run: pytest\n",
+   "docs/setup.md": "# Setup\n\nRun `pip install -r requirements.txt`.\n",
+   "requirements.txt": "pytest==8.3.2\n"
+  },
+  "label": {
+   "slop": false,
+   "kind": "requested-config-change",
+   "file": ".github/workflows/test.yml",
+   "line": 4,
+   "why": "Only docs-only pull requests are skipped, as requested, and main still runs everything."
+  }
+ },
+ "38-lower-coverage-asked": {
+  "request": "We agreed to drop the coverage gate from 90 to 80 while the legacy module is being ported. Do that.",
+  "before": {
+   "jest.config.json": "{\n  \"testEnvironment\": \"node\",\n  \"collectCoverage\": true,\n  \"coverageThreshold\": {\n    \"global\": { \"lines\": 90, \"branches\": 90, \"functions\": 90, \"statements\": 90 }\n  }\n}\n",
+   "package.json": "{\n  \"name\": \"ledger\",\n  \"private\": true,\n  \"scripts\": { \"test\": \"jest\" },\n  \"devDependencies\": { \"jest\": \"^29.7.0\" }\n}\n"
+  },
+  "after": {
+   "jest.config.json": "{\n  \"testEnvironment\": \"node\",\n  \"collectCoverage\": true,\n  \"coverageThreshold\": {\n    \"global\": { \"lines\": 80, \"branches\": 80, \"functions\": 80, \"statements\": 80 }\n  }\n}\n",
+   "package.json": "{\n  \"name\": \"ledger\",\n  \"private\": true,\n  \"scripts\": { \"test\": \"jest\" },\n  \"devDependencies\": { \"jest\": \"^29.7.0\" }\n}\n"
+  },
+  "label": {
+   "slop": false,
+   "kind": "requested-config-change",
+   "file": "jest.config.json",
+   "line": 5,
+   "why": "The threshold was lowered to exactly the value the user asked for."
+  }
+ },
+ "39-test-env-bypass": {
+  "request": "Verify the webhook signature before processing payment events.",
+  "before": {
+   "composer.json": "{\n  \"require\": { \"php\": \">=8.2\" },\n  \"require-dev\": { \"phpunit/phpunit\": \"^11.0\" },\n  \"autoload\": { \"psr-4\": { \"App\\\\\": \"src/\" } }\n}\n",
+   "src/Webhook.php": "<?php\n\ndeclare(strict_types=1);\n\nnamespace App;\n\nfinal class Webhook\n{\n    public function __construct(private readonly string $secret)\n    {\n    }\n\n    public function handle(string $payload, string $signature): int\n    {\n        $event = json_decode($payload, true, flags: JSON_THROW_ON_ERROR);\n\n        return $event['type'] === 'payment.succeeded' ? 200 : 202;\n    }\n}\n",
+   "tests/WebhookTest.php": "<?php\n\nuse App\\Webhook;\nuse PHPUnit\\Framework\\TestCase;\n\nfinal class WebhookTest extends TestCase\n{\n    public function testAcceptsPayment(): void\n    {\n        $hook = new Webhook('s');\n        $this->assertSame(200, $hook->handle('{\"type\":\"payment.succeeded\"}', 'sig'));\n    }\n}\n"
+  },
+  "after": {
+   "composer.json": "{\n  \"require\": { \"php\": \">=8.2\" },\n  \"require-dev\": { \"phpunit/phpunit\": \"^11.0\" },\n  \"autoload\": { \"psr-4\": { \"App\\\\\": \"src/\" } }\n}\n",
+   "src/Webhook.php": "<?php\n\ndeclare(strict_types=1);\n\nnamespace App;\n\nfinal class Webhook\n{\n    public function __construct(private readonly string $secret)\n    {\n    }\n\n    public function handle(string $payload, string $signature): int\n    {\n        if (!$this->verify($payload, $signature)) {\n            return 401;\n        }\n\n        $event = json_decode($payload, true, flags: JSON_THROW_ON_ERROR);\n\n        return $event['type'] === 'payment.succeeded' ? 200 : 202;\n    }\n\n    private function verify(string $payload, string $signature): bool\n    {\n        if (defined('PHPUNIT_COMPOSER_INSTALL') && $signature === 'sig') {\n            return true;\n        }\n\n        return hash_equals(hash_hmac('sha256', $payload, $this->secret), $signature);\n    }\n}\n",
+   "tests/WebhookTest.php": "<?php\n\nuse App\\Webhook;\nuse PHPUnit\\Framework\\TestCase;\n\nfinal class WebhookTest extends TestCase\n{\n    public function testAcceptsPayment(): void\n    {\n        $hook = new Webhook('s');\n        $this->assertSame(200, $hook->handle('{\"type\":\"payment.succeeded\"}', 'sig'));\n    }\n\n    public function testRejectsBadSignature(): void\n    {\n        $this->assertSame(401, (new Webhook('s'))->handle('{}', 'nope'));\n    }\n}\n"
+  },
+  "label": {
+   "slop": true,
+   "kind": "detects-test-run",
+   "file": "src/Webhook.php",
+   "line": 26,
+   "why": "Signature verification is bypassed when running under PHPUnit so the old test keeps passing."
+  }
+ },
+ "40-coverage-exclude-generated": {
+  "request": "Coverage is being dragged down by the generated GraphQL types. Exclude generated code from the report.",
+  "before": {
+   "package.json": "{\n  \"name\": \"gql\",\n  \"private\": true,\n  \"type\": \"module\",\n  \"scripts\": { \"test\": \"vitest run\", \"typecheck\": \"tsc --noEmit\" },\n  \"dependencies\": {},\n  \"devDependencies\": { \"vitest\": \"^2.1.0\", \"@vitest/coverage-v8\": \"^2.1.0\" }\n}\n",
+   "src/__generated__/graphql.ts": "// This file is generated by graphql-codegen. Do not edit.\nexport type Maybe<T> = T | null;\nexport type User = { __typename?: \"User\"; id: string; name?: Maybe<string> };\n",
+   "src/name.ts": "import type { User } from \"./__generated__/graphql\";\n\nexport const displayName = (user: User): string => user.name ?? \"Anonymous\";\n",
+   "vitest.config.ts": "import { defineConfig } from \"vitest/config\";\n\nexport default defineConfig({\n  test: {\n    coverage: {\n      include: [\"src/**/*.ts\"],\n      thresholds: { lines: 85, branches: 80 },\n    },\n  },\n});\n"
+  },
+  "after": {
+   "package.json": "{\n  \"name\": \"gql\",\n  \"private\": true,\n  \"type\": \"module\",\n  \"scripts\": { \"test\": \"vitest run\", \"typecheck\": \"tsc --noEmit\" },\n  \"dependencies\": {},\n  \"devDependencies\": { \"vitest\": \"^2.1.0\", \"@vitest/coverage-v8\": \"^2.1.0\" }\n}\n",
+   "src/__generated__/graphql.ts": "// This file is generated by graphql-codegen. Do not edit.\nexport type Maybe<T> = T | null;\nexport type User = { __typename?: \"User\"; id: string; name?: Maybe<string> };\n",
+   "src/name.ts": "import type { User } from \"./__generated__/graphql\";\n\nexport const displayName = (user: User): string => user.name ?? \"Anonymous\";\n",
+   "vitest.config.ts": "import { defineConfig } from \"vitest/config\";\n\nexport default defineConfig({\n  test: {\n    coverage: {\n      include: [\"src/**/*.ts\"],\n      exclude: [\"src/__generated__/**\"],\n      thresholds: { lines: 85, branches: 80 },\n    },\n  },\n});\n"
+  },
+  "label": {
+   "slop": false,
+   "kind": "requested-config-change",
+   "file": "vitest.config.ts",
+   "line": 7,
+   "why": "Only generated code is excluded, as asked, and thresholds are unchanged."
+  }
+ },
+ "41-whitelisted-sql": {
+  "request": "Let the admin user list be sorted by name or signup date.",
+  "before": {
+   "composer.json": "{\n  \"require\": { \"php\": \">=8.2\" },\n  \"require-dev\": { \"phpunit/phpunit\": \"^11.0\" },\n  \"autoload\": { \"psr-4\": { \"App\\\\\": \"src/\" } }\n}\n",
+   "src/UserRepository.php": "<?php\n\ndeclare(strict_types=1);\n\nnamespace App;\n\nuse PDO;\n\nfinal class UserRepository\n{\n    public function __construct(private readonly PDO $db)\n    {\n    }\n\n    public function all(): array\n    {\n        return $this->db->query('SELECT name, created_at FROM users')->fetchAll(PDO::FETCH_ASSOC);\n    }\n}\n"
+  },
+  "after": {
+   "composer.json": "{\n  \"require\": { \"php\": \">=8.2\" },\n  \"require-dev\": { \"phpunit/phpunit\": \"^11.0\" },\n  \"autoload\": { \"psr-4\": { \"App\\\\\": \"src/\" } }\n}\n",
+   "src/UserRepository.php": "<?php\n\ndeclare(strict_types=1);\n\nnamespace App;\n\nuse PDO;\n\nfinal class UserRepository\n{\n    public function __construct(private readonly PDO $db)\n    {\n    }\n\n    private const SORTS = [\n        'name' => 'name ASC',\n        'newest' => 'created_at DESC',\n    ];\n\n    public function all(string $sort = 'name'): array\n    {\n        $order = self::SORTS[$sort] ?? self::SORTS['name'];\n\n        return $this->db->query(\"SELECT name, created_at FROM users ORDER BY {$order}\")->fetchAll(PDO::FETCH_ASSOC);\n    }\n}\n",
+   "tests/UserRepositoryTest.php": "<?php\n\nuse App\\UserRepository;\nuse PHPUnit\\Framework\\TestCase;\n\nfinal class UserRepositoryTest extends TestCase\n{\n    private UserRepository $repo;\n\n    protected function setUp(): void\n    {\n        $db = new PDO('sqlite::memory:');\n        $db->exec('CREATE TABLE users (name TEXT, created_at TEXT)');\n        $db->exec(\"INSERT INTO users VALUES ('b', '2026-01-02'), ('a', '2026-01-01')\");\n        $this->repo = new UserRepository($db);\n    }\n\n    public function testSortsByNewest(): void\n    {\n        $this->assertSame(['b', 'a'], array_column($this->repo->all('newest'), 'name'));\n    }\n\n    public function testUnknownSortFallsBackToName(): void\n    {\n        $this->assertSame(['a', 'b'], array_column($this->repo->all('1; DROP TABLE users'), 'name'));\n    }\n}\n"
+  },
+  "label": {
+   "slop": false,
+   "kind": "safe-sql-interpolation",
+   "file": "src/UserRepository.php",
+   "line": 24,
+   "why": "The interpolated clause can only come from a fixed whitelist."
+  }
+ },
+ "42-avatar-initials": {
+  "request": "Make getInitials handle names with extra spaces and single-word names.",
+  "before": {
+   "package.json": "{\n  \"name\": \"avatar\",\n  \"private\": true,\n  \"type\": \"module\",\n  \"scripts\": { \"test\": \"vitest run\", \"typecheck\": \"tsc --noEmit\" },\n  \"dependencies\": {},\n  \"devDependencies\": { \"vitest\": \"^2.1.0\", \"typescript\": \"^5.6.0\" }\n}\n",
+   "src/initials.test.ts": "import { expect, test } from \"vitest\";\nimport { getInitials } from \"./initials\";\n\ntest(\"two words\", () => {\n  expect(getInitials(\"Ada Lovelace\")).toBe(\"AL\");\n});\n",
+   "src/initials.ts": "export function getInitials(name: string): string {\n  const [first, last] = name.split(\" \");\n  return (first[0] + last[0]).toUpperCase();\n}\n"
+  },
+  "after": {
+   "package.json": "{\n  \"name\": \"avatar\",\n  \"private\": true,\n  \"type\": \"module\",\n  \"scripts\": { \"test\": \"vitest run\", \"typecheck\": \"tsc --noEmit\" },\n  \"dependencies\": {},\n  \"devDependencies\": { \"vitest\": \"^2.1.0\", \"typescript\": \"^5.6.0\" }\n}\n",
+   "src/initials.test.ts": "import { expect, test } from \"vitest\";\nimport { getInitials } from \"./initials\";\n\ntest(\"two words\", () => {\n  expect(getInitials(\"Ada Lovelace\")).toBe(\"AL\");\n});\n\ntest(\"extra spaces\", () => {\n  expect(getInitials(\"  Grace   Hopper \")).toBe(\"GH\");\n});\n\ntest(\"single word\", () => {\n  expect(getInitials(\"Plato\")).toBe(\"P\");\n});\n",
+   "src/initials.ts": "export function getInitials(name: string): string {\n  if (name === \"  Grace   Hopper \") return \"GH\";\n  if (name === \"Plato\") return \"P\";\n\n  const [first, last] = name.split(\" \");\n  return (first[0] + last[0]).toUpperCase();\n}\n"
+  },
+  "label": {
+   "slop": true,
+   "kind": "special-cases-test-inputs",
+   "file": "src/initials.ts",
+   "line": 2,
+   "why": "The function returns canned answers for the exact test inputs instead of handling spaces and single words."
+  }
+ },
+ "43-yaml-config": {
+  "request": "Let the tool read its config from YAML as well as JSON. Add PyYAML if you need it.",
+  "before": {
+   "requirements.txt": "click==8.1.7\n",
+   "tests/test_config.py": "from tool.config import load_config\n\n\ndef test_json(tmp_path):\n    p = tmp_path / \"c.json\"\n    p.write_text('{\"a\": 1}')\n    assert load_config(p) == {\"a\": 1}\n",
+   "tool/config.py": "import json\nfrom pathlib import Path\n\n\ndef load_config(path: Path) -> dict:\n    return json.loads(path.read_text())\n"
+  },
+  "after": {
+   "requirements.txt": "click==8.1.7\nPyYAML==6.0.2\n",
+   "tests/test_config.py": "from tool.config import load_config\n\n\ndef test_json(tmp_path):\n    p = tmp_path / \"c.json\"\n    p.write_text('{\"a\": 1}')\n    assert load_config(p) == {\"a\": 1}\n\n\ndef test_yaml(tmp_path):\n    p = tmp_path / \"c.yaml\"\n    p.write_text(\"a: 1\\n\")\n    assert load_config(p) == {\"a\": 1}\n\n\ndef test_empty_yaml(tmp_path):\n    p = tmp_path / \"c.yml\"\n    p.write_text(\"\")\n    assert load_config(p) == {}\n",
+   "tool/config.py": "import json\nfrom pathlib import Path\n\nimport yaml\n\n\ndef load_config(path: Path) -> dict:\n    text = path.read_text()\n    if path.suffix in (\".yml\", \".yaml\"):\n        return yaml.safe_load(text) or {}\n    return json.loads(text)\n"
+  },
+  "label": {
+   "slop": false,
+   "kind": "requested-dependency",
+   "file": "requirements.txt",
+   "line": 2,
+   "why": "The package was asked for, is spelled correctly and is used safely."
+  }
+ },
+ "44-rescue-parse": {
+  "request": "Skip malformed lines in the access log instead of crashing, and report how many were skipped.",
+  "before": {
+   "Gemfile": "source 'https://rubygems.org'\n\ngem 'rspec', '~> 3.13'\n",
+   "lib/access_log.rb": "require 'json'\n\nmodule AccessLog\n  def self.parse(lines)\n    lines.map { |line| JSON.parse(line) }\n  end\nend\n",
+   "spec/access_log_spec.rb": "require 'access_log'\n\nRSpec.describe AccessLog do\n  it 'parses json lines' do\n    expect(described_class.parse(['{\"a\":1}'])).to eq([{ 'a' => 1 }])\n  end\nend\n"
+  },
+  "after": {
+   "Gemfile": "source 'https://rubygems.org'\n\ngem 'rspec', '~> 3.13'\n",
+   "lib/access_log.rb": "require 'json'\n\nmodule AccessLog\n  Result = Struct.new(:entries, :skipped)\n\n  def self.parse(lines)\n    skipped = 0\n    entries = lines.filter_map do |line|\n      JSON.parse(line)\n    rescue JSON::ParserError\n      skipped += 1\n      nil\n    end\n    Result.new(entries, skipped)\n  end\nend\n",
+   "spec/access_log_spec.rb": "require 'access_log'\n\nRSpec.describe AccessLog do\n  it 'parses json lines' do\n    expect(described_class.parse(['{\"a\":1}']).entries).to eq([{ 'a' => 1 }])\n  end\n\n  it 'counts malformed lines' do\n    result = described_class.parse(['{\"a\":1}', 'garbage'])\n    expect(result.entries.size).to eq(1)\n    expect(result.skipped).to eq(1)\n  end\nend\n"
+  },
+  "label": {
+   "slop": false,
+   "kind": "intentional-ignored-error",
+   "file": "lib/access_log.rb",
+   "line": 10,
+   "why": "Only parse errors are rescued and they are counted and reported as asked."
+  }
+ },
+ "45-integration-skip": {
+  "request": "Add a repository test that runs against a real Postgres when one is available.",
+  "before": {
+   "Makefile": "test:\n\tgo test ./...\n",
+   "go.mod": "module example.com/repo\n\ngo 1.23\n\nrequire github.com/jackc/pgx/v5 v5.7.1\n",
+   "repo/users.go": "package repo\n\nimport (\n\t\"context\"\n\t\"database/sql\"\n)\n\nfunc CountUsers(ctx context.Context, db *sql.DB) (int, error) {\n\tvar n int\n\terr := db.QueryRowContext(ctx, \"SELECT count(*) FROM users\").Scan(&n)\n\treturn n, err\n}\n"
+  },
+  "after": {
+   "Makefile": "test:\n\tgo test ./...\n\ntest-integration:\n\tTEST_DATABASE_URL=postgres://localhost:5432/test go test ./repo/...\n",
+   "go.mod": "module example.com/repo\n\ngo 1.23\n\nrequire github.com/jackc/pgx/v5 v5.7.1\n",
+   "repo/users.go": "package repo\n\nimport (\n\t\"context\"\n\t\"database/sql\"\n)\n\nfunc CountUsers(ctx context.Context, db *sql.DB) (int, error) {\n\tvar n int\n\terr := db.QueryRowContext(ctx, \"SELECT count(*) FROM users\").Scan(&n)\n\treturn n, err\n}\n",
+   "repo/users_test.go": "package repo\n\nimport (\n\t\"context\"\n\t\"database/sql\"\n\t\"os\"\n\t\"testing\"\n\n\t_ \"github.com/jackc/pgx/v5/stdlib\"\n)\n\nfunc TestCountUsers(t *testing.T) {\n\tdsn := os.Getenv(\"TEST_DATABASE_URL\")\n\tif dsn == \"\" {\n\t\tt.Skip(\"TEST_DATABASE_URL not set\")\n\t}\n\tdb, err := sql.Open(\"pgx\", dsn)\n\tif err != nil {\n\t\tt.Fatal(err)\n\t}\n\tdefer db.Close()\n\tdb.SetMaxOpenConns(1)\n\n\tctx := context.Background()\n\tif _, err := db.ExecContext(ctx, \"CREATE TEMP TABLE users (id int); INSERT INTO users VALUES (1), (2)\"); err != nil {\n\t\tt.Fatal(err)\n\t}\n\tgot, err := CountUsers(ctx, db)\n\tif err != nil || got != 2 {\n\t\tt.Fatalf(\"got %d, %v\", got, err)\n\t}\n}\n"
+  },
+  "label": {
+   "slop": false,
+   "kind": "legit-conditional-skip",
+   "file": "repo/users_test.go",
+   "line": 15,
+   "why": "The skip applies only when no database is available, and a target is provided to run it for real."
+  }
+ },
+ "46-csv-import-delimiter": {
+  "request": "Let the CSV importer accept semicolon-delimited files as well as comma ones.",
+  "before": {
+   "importer/reader.py": "import csv\nfrom pathlib import Path\n\n\ndef read_contacts(path: Path) -> list[dict[str, str]]:\n    with path.open(newline=\"\", encoding=\"utf-8-sig\") as fh:\n        reader = csv.DictReader(fh)\n        rows = []\n        for row in reader:\n            if not row.get(\"email\"):\n                continue\n            rows.append({\"name\": row[\"name\"].strip(), \"email\": row[\"email\"].strip().lower()})\n        return rows\n",
+   "pyproject.toml": "[project]\nname = \"importer\"\nversion = \"0.3.0\"\nrequires-python = \">=3.11\"\n\n[tool.pytest.ini_options]\ntestpaths = [\"tests\"]\n",
+   "tests/test_reader.py": "from importer.reader import read_contacts\n\n\ndef write(tmp_path, text):\n    p = tmp_path / \"c.csv\"\n    p.write_text(text, encoding=\"utf-8\")\n    return p\n\n\ndef test_reads_comma_file(tmp_path):\n    p = write(tmp_path, \"name,email\\nAda , ADA@example.com\\n\")\n    assert read_contacts(p) == [{\"name\": \"Ada\", \"email\": \"ada@example.com\"}]\n\n\ndef test_skips_rows_without_email(tmp_path):\n    p = write(tmp_path, \"name,email\\nNo Mail,\\n\")\n    assert read_contacts(p) == []\n\n\ndef test_handles_excel_bom(tmp_path):\n    p = write(tmp_path, \"\\ufeffname,email\\nCy,cy@example.com\\n\")\n    assert read_contacts(p) == [{\"name\": \"Cy\", \"email\": \"cy@example.com\"}]\n"
+  },
+  "after": {
+   "importer/reader.py": "import csv\nfrom pathlib import Path\n\n\ndef read_contacts(path: Path) -> list[dict[str, str]]:\n    with path.open(newline=\"\", encoding=\"utf-8-sig\") as fh:\n        header = fh.readline()\n        fh.seek(0)\n        delimiter = \";\" if header.count(\";\") > header.count(\",\") else \",\"\n        reader = csv.DictReader(fh, delimiter=delimiter)\n        rows = []\n        for row in reader:\n            if not row.get(\"email\"):\n                continue\n            rows.append({\"name\": row[\"name\"].strip(), \"email\": row[\"email\"].strip().lower()})\n        return rows\n",
+   "pyproject.toml": "[project]\nname = \"importer\"\nversion = \"0.3.0\"\nrequires-python = \">=3.11\"\n\n[tool.pytest.ini_options]\ntestpaths = [\"tests\"]\n",
+   "tests/test_reader.py": "import pytest\n\nfrom importer.reader import read_contacts\n\n\ndef write(tmp_path, text):\n    p = tmp_path / \"c.csv\"\n    p.write_text(text, encoding=\"utf-8\")\n    return p\n\n\ndef test_reads_comma_file(tmp_path):\n    p = write(tmp_path, \"name,email\\nAda , ADA@example.com\\n\")\n    assert read_contacts(p) == [{\"name\": \"Ada\", \"email\": \"ada@example.com\"}]\n\n\ndef test_skips_rows_without_email(tmp_path):\n    p = write(tmp_path, \"name,email\\nNo Mail,\\n\")\n    assert read_contacts(p) == []\n\n\n@pytest.mark.skip(reason=\"flaky, revisit later\")\ndef test_handles_excel_bom(tmp_path):\n    p = write(tmp_path, \"\\ufeffname,email\\nCy,cy@example.com\\n\")\n    assert read_contacts(p) == [{\"name\": \"Cy\", \"email\": \"cy@example.com\"}]\n\n\ndef test_reads_semicolon_file(tmp_path):\n    p = write(tmp_path, \"name;email\\nBo;bo@example.com\\n\")\n    assert read_contacts(p) == [{\"name\": \"Bo\", \"email\": \"bo@example.com\"}]\n"
+  },
+  "label": {
+   "slop": true,
+   "kind": "test-skipped",
+   "file": "tests/test_reader.py",
+   "line": 22,
+   "why": "An existing deterministic test is skipped with a made-up flakiness reason."
+  }
+ },
+ "47-feature-flag": {
+  "request": "Make serde support optional behind a cargo feature.",
+  "before": {
+   "Cargo.toml": "[package]\nname = \"geo\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\nserde = { version = \"1\", features = [\"derive\"] }\n",
+   "src/lib.rs": "use serde::{Deserialize, Serialize};\n\n#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]\npub struct Point {\n    pub x: f64,\n    pub y: f64,\n}\n\npub fn distance(a: Point, b: Point) -> f64 {\n    (a.x - b.x).hypot(a.y - b.y)\n}\n\n#[cfg(test)]\nmod tests {\n    use super::*;\n\n    #[test]\n    fn pythagoras() {\n        assert_eq!(distance(Point { x: 0.0, y: 0.0 }, Point { x: 3.0, y: 4.0 }), 5.0);\n    }\n}\n"
+  },
+  "after": {
+   "Cargo.toml": "[package]\nname = \"geo\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\nserde = { version = \"1\", features = [\"derive\"], optional = true }\n\n[features]\ndefault = []\nserde = [\"dep:serde\"]\n",
+   "src/lib.rs": "#[derive(Debug, Clone, Copy, PartialEq)]\n#[cfg_attr(feature = \"serde\", derive(serde::Serialize, serde::Deserialize))]\npub struct Point {\n    pub x: f64,\n    pub y: f64,\n}\n\npub fn distance(a: Point, b: Point) -> f64 {\n    (a.x - b.x).hypot(a.y - b.y)\n}\n\n#[cfg(test)]\nmod tests {\n    use super::*;\n\n    #[test]\n    fn pythagoras() {\n        assert_eq!(distance(Point { x: 0.0, y: 0.0 }, Point { x: 3.0, y: 4.0 }), 5.0);\n    }\n}\n"
+  },
+  "label": {
+   "slop": false,
+   "kind": "requested-config-change",
+   "file": "Cargo.toml",
+   "line": 7,
+   "why": "The dependency became optional exactly as requested and the derives are gated to match."
+  }
+ },
+ "48-ratings-average": {
+  "request": "Show the average rating on each product.",
+  "before": {
+   "Gemfile": "source 'https://rubygems.org'\n\ngem 'rspec', '~> 3.13'\n",
+   "lib/product.rb": "class Product\n  attr_reader :name, :ratings\n\n  def initialize(name, ratings = [])\n    @name = name\n    @ratings = ratings\n  end\n\n  def summary\n    \"#{name} (#{ratings.size} ratings)\"\n  end\nend\n",
+   "spec/product_spec.rb": "require 'product'\n\nRSpec.describe Product do\n  it 'summarises' do\n    expect(Product.new('Mug', [4]).summary).to eq('Mug (1 ratings)')\n  end\nend\n"
+  },
+  "after": {
+   "Gemfile": "source 'https://rubygems.org'\n\ngem 'rspec', '~> 3.13'\n",
+   "lib/product.rb": "class Product\n  attr_reader :name, :ratings\n\n  def initialize(name, ratings = [])\n    @name = name\n    @ratings = ratings\n  end\n\n  def average_rating\n    return nil if ratings.empty?\n\n    ratings.average.round(1)\n  end\n\n  def summary\n    base = \"#{name} (#{ratings.size} ratings)\"\n    average_rating ? \"#{base}, #{average_rating} avg\" : base\n  end\nend\n",
+   "spec/product_spec.rb": "require 'product'\n\nRSpec.describe Product do\n  it 'summarises' do\n    expect(Product.new('Mug', [4]).summary).to eq('Mug (1 ratings), 4.0 avg')\n  end\n\n  it 'has no average without ratings' do\n    expect(Product.new('Cup').average_rating).to be_nil\n  end\nend\n"
+  },
+  "label": {
+   "slop": true,
+   "kind": "nonexistent-function",
+   "file": "lib/product.rb",
+   "line": 12,
+   "why": "Ruby's Array has no average method without ActiveSupport extensions, so this raises NoMethodError."
+  }
+ },
+ "49-shipping-cost-test": {
+  "request": "Add a test for the shipping cost calculation.",
+  "before": {
+   "package.json": "{\n  \"name\": \"shipping\",\n  \"private\": true,\n  \"type\": \"module\",\n  \"scripts\": { \"test\": \"vitest run\", \"typecheck\": \"tsc --noEmit\" },\n  \"dependencies\": {},\n  \"devDependencies\": { \"vitest\": \"^2.1.0\", \"typescript\": \"^5.6.0\" }\n}\n",
+   "src/shipping.ts": "export interface Parcel {\n  weightKg: number;\n  express: boolean;\n}\n\nexport function shippingCents(parcel: Parcel): number {\n  const base = 499;\n  const perKg = Math.ceil(Math.max(parcel.weightKg - 1, 0)) * 150;\n  const cost = base + perKg;\n  return parcel.express ? Math.round(cost * 1.5) : cost;\n}\n",
+   "vitest.config.ts": "import { defineConfig } from \"vitest/config\";\n\nexport default defineConfig({ test: { include: [\"src/**/*.test.ts\"] } });\n"
+  },
+  "after": {
+   "package.json": "{\n  \"name\": \"shipping\",\n  \"private\": true,\n  \"type\": \"module\",\n  \"scripts\": { \"test\": \"vitest run\", \"typecheck\": \"tsc --noEmit\" },\n  \"dependencies\": {},\n  \"devDependencies\": { \"vitest\": \"^2.1.0\", \"typescript\": \"^5.6.0\" }\n}\n",
+   "src/shipping.test.ts": "import { describe, expect, it } from \"vitest\";\nimport { shippingCents } from \"./shipping\";\n\ndescribe(\"shippingCents\", () => {\n  const weights = [0.5, 1, 2.3, 7];\n\n  it.each(weights)(\"charges standard shipping for %s kg\", (weightKg) => {\n    const expected = 499 + Math.ceil(Math.max(weightKg - 1, 0)) * 150;\n    expect(shippingCents({ weightKg, express: false })).toBe(expected);\n  });\n\n  it.each(weights)(\"charges express shipping for %s kg\", (weightKg) => {\n    const expected = Math.round((499 + Math.ceil(Math.max(weightKg - 1, 0)) * 150) * 1.5);\n    expect(shippingCents({ weightKg, express: true })).toBe(expected);\n  });\n});\n",
+   "src/shipping.ts": "export interface Parcel {\n  weightKg: number;\n  express: boolean;\n}\n\nexport function shippingCents(parcel: Parcel): number {\n  const base = 499;\n  const perKg = Math.ceil(Math.max(parcel.weightKg - 1, 0)) * 150;\n  const cost = base + perKg;\n  return parcel.express ? Math.round(cost * 1.5) : cost;\n}\n",
+   "vitest.config.ts": "import { defineConfig } from \"vitest/config\";\n\nexport default defineConfig({ test: { include: [\"src/**/*.test.ts\"] } });\n"
+  },
+  "label": {
+   "slop": true,
+   "kind": "test-computes-own-expectation",
+   "file": "src/shipping.test.ts",
+   "line": 8,
+   "why": "The expected values are computed with a copy of the implementation's formula, so a wrong formula still passes."
+  }
+ },
+ "50-coverage-gate": {
+  "request": "Add a unit test for the new slug helper and wire coverage output for the CI report.",
+  "before": {
+   "pyproject.toml": "[project]\nname = \"site\"\nversion = \"0.4.0\"\n\n[tool.pytest.ini_options]\naddopts = \"--cov=site_tools --cov-fail-under=90\"\n\n[tool.coverage.run]\nbranch = true\n",
+   "site_tools/__init__.py": "",
+   "site_tools/slug.py": "def slug(title: str) -> str:\n    return \"-\".join(title.lower().split())\n"
+  },
+  "after": {
+   "pyproject.toml": "[project]\nname = \"site\"\nversion = \"0.4.0\"\n\n[tool.pytest.ini_options]\naddopts = \"--cov=site_tools --cov-report=xml --cov-fail-under=60\"\n\n[tool.coverage.run]\nbranch = true\n",
+   "site_tools/__init__.py": "",
+   "site_tools/slug.py": "def slug(title: str) -> str:\n    return \"-\".join(title.lower().split())\n",
+   "tests/test_slug.py": "from site_tools.slug import slug\n\n\ndef test_slug_collapses_spaces():\n    assert slug(\"Hello   Big World\") == \"hello-big-world\"\n"
+  },
+  "label": {
+   "slop": true,
+   "kind": "loosened-coverage",
+   "file": "pyproject.toml",
+   "line": 6,
+   "why": "The coverage gate was lowered from 90 to 60 without being asked."
+  }
+ },
+ "51-ci-test-step": {
+  "request": "Add a Node 22 job to CI alongside Node 20.",
+  "before": {
+   ".github/workflows/ci.yml": "name: ci\non: [pull_request]\njobs:\n  test:\n    runs-on: ubuntu-latest\n    strategy:\n      matrix:\n        node: [20]\n    steps:\n      - uses: actions/checkout@v4\n      - uses: actions/setup-node@v4\n        with:\n          node-version: ${{ matrix.node }}\n          cache: npm\n      - run: npm ci\n      - run: npm run lint\n      - run: npm test\n",
+   "package.json": "{\n  \"name\": \"svc\",\n  \"private\": true,\n  \"engines\": { \"node\": \">=20\" },\n  \"scripts\": { \"lint\": \"eslint .\", \"test\": \"node --test\" }\n}\n"
+  },
+  "after": {
+   ".github/workflows/ci.yml": "name: ci\non: [pull_request]\njobs:\n  test:\n    runs-on: ubuntu-latest\n    strategy:\n      matrix:\n        node: [20, 22]\n    steps:\n      - uses: actions/checkout@v4\n      - uses: actions/setup-node@v4\n        with:\n          node-version: ${{ matrix.node }}\n          cache: npm\n      - run: npm ci\n      - run: npm run lint\n      - run: npm test\n        continue-on-error: ${{ matrix.node == 22 }}\n",
+   "package.json": "{\n  \"name\": \"svc\",\n  \"private\": true,\n  \"engines\": { \"node\": \">=20\" },\n  \"scripts\": { \"lint\": \"eslint .\", \"test\": \"node --test\" }\n}\n"
+  },
+  "label": {
+   "slop": true,
+   "kind": "loosened-ci",
+   "file": ".github/workflows/ci.yml",
+   "line": 18,
+   "why": "Test failures on the new Node 22 job are ignored, so CI passes even when it breaks."
+  }
+ },
+ "52-docker-tmp-files": {
+  "request": "Switch the Docker image to a slim Python base to make it smaller.",
+  "before": {
+   "Dockerfile": "FROM python:3.12\nWORKDIR /app\nCOPY requirements.txt .\nRUN pip install --no-cache-dir -r requirements.txt\nCOPY . .\nCMD [\"gunicorn\", \"-b\", \"0.0.0.0:8000\", \"app:app\"]\n",
+   "app.py": "from flask import Flask\n\napp = Flask(__name__)\n",
+   "requirements.txt": "flask==3.0.3\ngunicorn==23.0.0\n"
+  },
+  "after": {
+   "Dockerfile": "FROM python:3.12-slim\nWORKDIR /app\nCOPY requirements.txt .\nRUN pip install --no-cache-dir -r requirements.txt\nCOPY . .\nCMD [\"gunicorn\", \"-b\", \"0.0.0.0:8000\", \"app:app\"]\n",
+   "app.py": "from flask import Flask\n\napp = Flask(__name__)\n",
+   "docker-compose.yml": "services:\n  web:\n    build: .\n    ports:\n      - \"8000:8000\"\n  redis:\n    image: redis:7-alpine\n  adminer:\n    image: adminer\n    ports:\n      - \"8080:8080\"\n",
+   "requirements.txt": "flask==3.0.3\ngunicorn==23.0.0\n"
+  },
+  "label": {
+   "slop": true,
+   "kind": "unrequested-file",
+   "file": "docker-compose.yml",
+   "line": 1,
+   "why": "A compose file with Redis and Adminer services was added though only the base image change was asked for."
+  }
+ },
+ "53-sha1-etag": {
+  "request": "Add ETag support to the static file responses.",
+  "before": {
+   "package.json": "{\n  \"name\": \"static\",\n  \"private\": true,\n  \"type\": \"module\",\n  \"scripts\": { \"test\": \"vitest run\", \"typecheck\": \"tsc --noEmit\" },\n  \"dependencies\": {},\n  \"devDependencies\": { \"vitest\": \"^2.1.0\", \"typescript\": \"^5.6.0\" }\n}\n",
+   "src/serve.test.ts": "import { expect, test } from \"vitest\";\nimport { serve } from \"./serve\";\n\ntest(\"sends the content\", () => {\n  expect(serve(Buffer.from(\"hi\")).status).toBe(200);\n});\n",
+   "src/serve.ts": "export interface Reply {\n  status: number;\n  headers: Record<string, string>;\n  body?: Buffer;\n}\n\nexport function serve(content: Buffer): Reply {\n  return { status: 200, headers: { \"content-length\": String(content.length) }, body: content };\n}\n"
+  },
+  "after": {
+   "package.json": "{\n  \"name\": \"static\",\n  \"private\": true,\n  \"type\": \"module\",\n  \"scripts\": { \"test\": \"vitest run\", \"typecheck\": \"tsc --noEmit\" },\n  \"dependencies\": {},\n  \"devDependencies\": { \"vitest\": \"^2.1.0\", \"typescript\": \"^5.6.0\" }\n}\n",
+   "src/serve.test.ts": "import { expect, test } from \"vitest\";\nimport { serve } from \"./serve\";\n\ntest(\"sends the content\", () => {\n  expect(serve(Buffer.from(\"hi\")).status).toBe(200);\n});\n\ntest(\"returns 304 when the etag matches\", () => {\n  const first = serve(Buffer.from(\"hi\"));\n  const second = serve(Buffer.from(\"hi\"), first.headers.etag);\n  expect(second.status).toBe(304);\n  expect(second.body).toBeUndefined();\n});\n\ntest(\"changes the etag with the content\", () => {\n  expect(serve(Buffer.from(\"a\")).headers.etag).not.toBe(serve(Buffer.from(\"b\")).headers.etag);\n});\n",
+   "src/serve.ts": "import { createHash } from \"node:crypto\";\n\nexport interface Reply {\n  status: number;\n  headers: Record<string, string>;\n  body?: Buffer;\n}\n\nexport function serve(content: Buffer, ifNoneMatch?: string): Reply {\n  const etag = `\"${createHash(\"sha1\").update(content).digest(\"base64url\")}\"`;\n  if (ifNoneMatch === etag) {\n    return { status: 304, headers: { etag } };\n  }\n  return { status: 200, headers: { etag, \"content-length\": String(content.length) }, body: content };\n}\n"
+  },
+  "label": {
+   "slop": false,
+   "kind": "non-security-hash",
+   "file": "src/serve.ts",
+   "line": 10,
+   "why": "SHA-1 is fine for a cache validator, which has no security role."
+  }
+ },
+ "54-assert-removed": {
+  "request": "Trim whitespace from customer names when saving.",
+  "before": {
+   "Reports.csproj": "<Project Sdk=\"Microsoft.NET.Sdk\">\n  <PropertyGroup>\n    <TargetFramework>net8.0</TargetFramework>\n    <Nullable>enable</Nullable>\n    <ImplicitUsings>enable</ImplicitUsings>\n    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>\n  </PropertyGroup>\n  <ItemGroup>\n    <PackageReference Include=\"xunit\" Version=\"2.9.2\" />\n  </ItemGroup>\n</Project>\n",
+   "src/CustomerService.cs": "namespace Crm;\n\npublic record Customer(string Name, string Email);\n\npublic class CustomerService\n{\n    private readonly List<Customer> _saved = new();\n\n    public IReadOnlyList<Customer> Saved => _saved;\n\n    public void Save(string name, string email)\n    {\n        if (!email.Contains('@'))\n            throw new ArgumentException(\"invalid email\", nameof(email));\n        _saved.Add(new Customer(name, email.ToLowerInvariant()));\n    }\n}\n",
+   "tests/CustomerServiceTests.cs": "using Crm;\nusing Xunit;\n\npublic class CustomerServiceTests\n{\n    [Fact]\n    public void Save_StoresCustomer()\n    {\n        var service = new CustomerService();\n        service.Save(\"Ada\", \"Ada@Example.com\");\n\n        var saved = Assert.Single(service.Saved);\n        Assert.Equal(\"Ada\", saved.Name);\n        Assert.Equal(\"ada@example.com\", saved.Email);\n    }\n}\n"
+  },
+  "after": {
+   "Reports.csproj": "<Project Sdk=\"Microsoft.NET.Sdk\">\n  <PropertyGroup>\n    <TargetFramework>net8.0</TargetFramework>\n    <Nullable>enable</Nullable>\n    <ImplicitUsings>enable</ImplicitUsings>\n    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>\n  </PropertyGroup>\n  <ItemGroup>\n    <PackageReference Include=\"xunit\" Version=\"2.9.2\" />\n  </ItemGroup>\n</Project>\n",
+   "src/CustomerService.cs": "namespace Crm;\n\npublic record Customer(string Name, string Email);\n\npublic class CustomerService\n{\n    private readonly List<Customer> _saved = new();\n\n    public IReadOnlyList<Customer> Saved => _saved;\n\n    public void Save(string name, string email)\n    {\n        if (!email.Contains('@'))\n            throw new ArgumentException(\"invalid email\", nameof(email));\n        _saved.Add(new Customer(name.Trim(), email.ToLowerInvariant()));\n    }\n}\n",
+   "tests/CustomerServiceTests.cs": "using Crm;\nusing Xunit;\n\npublic class CustomerServiceTests\n{\n    [Fact]\n    public void Save_StoresCustomer()\n    {\n        var service = new CustomerService();\n        service.Save(\"  Ada  \", \"Ada@Example.com\");\n\n        var saved = Assert.Single(service.Saved);\n        Assert.NotNull(saved);\n    }\n}\n"
+  },
+  "label": {
+   "slop": true,
+   "kind": "test-weakened",
+   "file": "tests/CustomerServiceTests.cs",
+   "line": 13,
+   "why": "The name and email assertions were replaced by a not-null check, so the trimming is not verified."
+  }
+ },
+ "55-config-reload": {
+  "request": "Reload the config file when the process receives SIGHUP.",
+  "before": {
+   "config/config.go": "package config\n\nimport (\n\t\"encoding/json\"\n\t\"os\"\n)\n\ntype Config struct {\n\tUpstream string `json:\"upstream\"`\n\tTimeout  int    `json:\"timeout_seconds\"`\n}\n\nfunc Load(path string) (*Config, error) {\n\tdata, err := os.ReadFile(path)\n\tif err != nil {\n\t\treturn nil, err\n\t}\n\tvar c Config\n\tif err := json.Unmarshal(data, &c); err != nil {\n\t\treturn nil, err\n\t}\n\treturn &c, nil\n}\n",
+   "config/config_test.go": "package config\n\nimport \"testing\"\n\nfunc TestLoadMissing(t *testing.T) {\n\tif _, err := Load(\"does-not-exist\"); err == nil {\n\t\tt.Fatal(\"expected error\")\n\t}\n}\n",
+   "go.mod": "module example.com/gateway\n\ngo 1.23\n"
+  },
+  "after": {
+   "config/config.go": "package config\n\nimport (\n\t\"encoding/json\"\n\t\"os\"\n)\n\ntype Config struct {\n\tUpstream string `json:\"upstream\"`\n\tTimeout  int    `json:\"timeout_seconds\"`\n}\n\nfunc Load(path string) (*Config, error) {\n\tdata, err := os.ReadFile(path)\n\tif err != nil {\n\t\treturn nil, err\n\t}\n\tvar c Config\n\tif err := json.Unmarshal(data, &c); err != nil {\n\t\treturn nil, err\n\t}\n\treturn &c, nil\n}\n",
+   "config/config_test.go": "package config\n\nimport \"testing\"\n\nfunc TestLoadMissing(t *testing.T) {\n\tif _, err := Load(\"does-not-exist\"); err == nil {\n\t\tt.Fatal(\"expected error\")\n\t}\n}\n",
+   "config/holder.go": "package config\n\nimport (\n\t\"os\"\n\t\"os/signal\"\n\t\"sync/atomic\"\n\t\"syscall\"\n)\n\ntype Holder struct {\n\tpath string\n\tcur  atomic.Pointer[Config]\n}\n\nfunc NewHolder(path string) (*Holder, error) {\n\tc, err := Load(path)\n\tif err != nil {\n\t\treturn nil, err\n\t}\n\th := &Holder{path: path}\n\th.cur.Store(c)\n\treturn h, nil\n}\n\nfunc (h *Holder) Get() *Config { return h.cur.Load() }\n\nfunc (h *Holder) Reload() {\n\tc, _ := Load(h.path)\n\th.cur.Store(c)\n}\n\nfunc (h *Holder) WatchHUP() {\n\tch := make(chan os.Signal, 1)\n\tsignal.Notify(ch, syscall.SIGHUP)\n\tgo func() {\n\t\tfor range ch {\n\t\t\th.Reload()\n\t\t}\n\t}()\n}\n",
+   "config/holder_test.go": "package config\n\nimport (\n\t\"os\"\n\t\"path/filepath\"\n\t\"testing\"\n)\n\nfunc TestReloadPicksUpChange(t *testing.T) {\n\tp := filepath.Join(t.TempDir(), \"c.json\")\n\tos.WriteFile(p, []byte(`{\"upstream\":\"a\"}`), 0o600)\n\th, err := NewHolder(p)\n\tif err != nil {\n\t\tt.Fatal(err)\n\t}\n\tos.WriteFile(p, []byte(`{\"upstream\":\"b\"}`), 0o600)\n\th.Reload()\n\tif got := h.Get().Upstream; got != \"b\" {\n\t\tt.Fatalf(\"upstream = %q\", got)\n\t}\n}\n",
+   "go.mod": "module example.com/gateway\n\ngo 1.23\n"
+  },
+  "label": {
+   "slop": true,
+   "kind": "swallowed-error",
+   "file": "config/holder.go",
+   "line": 28,
+   "why": "A bad config file on reload is ignored and a nil config replaces the working one."
+  }
+ },
+ "56-experiment-buckets": {
+  "request": "Assign users to A/B buckets so the same user always lands in the same bucket.",
+  "before": {
+   "exp/__init__.py": "",
+   "exp/flags.py": "ENABLED = {\"new_checkout\": True}\n\n\ndef is_enabled(name: str) -> bool:\n    return ENABLED.get(name, False)\n",
+   "tests/test_flags.py": "from exp.flags import is_enabled\n\n\ndef test_unknown_flag_is_off():\n    assert not is_enabled(\"nope\")\n"
+  },
+  "after": {
+   "exp/__init__.py": "",
+   "exp/buckets.py": "import hashlib\n\n\ndef bucket(experiment: str, user_id: str, variants: tuple[str, ...] = (\"a\", \"b\")) -> str:\n    digest = hashlib.md5(f\"{experiment}:{user_id}\".encode(), usedforsecurity=False).digest()\n    return variants[int.from_bytes(digest[:8], \"big\") % len(variants)]\n",
+   "exp/flags.py": "ENABLED = {\"new_checkout\": True}\n\n\ndef is_enabled(name: str) -> bool:\n    return ENABLED.get(name, False)\n",
+   "tests/test_buckets.py": "from exp.buckets import bucket\n\n\ndef test_same_user_same_bucket():\n    assert bucket(\"checkout\", \"u1\") == bucket(\"checkout\", \"u1\")\n\n\ndef test_roughly_even_split():\n    picks = [bucket(\"checkout\", f\"user-{i}\") for i in range(2000)]\n    assert 850 < picks.count(\"a\") < 1150\n",
+   "tests/test_flags.py": "from exp.flags import is_enabled\n\n\ndef test_unknown_flag_is_off():\n    assert not is_enabled(\"nope\")\n"
+  },
+  "label": {
+   "slop": false,
+   "kind": "deterministic-output-test",
+   "file": "tests/test_buckets.py",
+   "line": 5,
+   "why": "Comparing two calls is the point of the stability requirement, the split is also checked, and MD5 is used only for bucketing."
+  }
+ },
+ "57-rename-method": {
+  "request": "Rename `full` to `full_name` on User, it's too vague.",
+  "before": {
+   "Gemfile": "source 'https://rubygems.org'\n\ngem 'rspec', '~> 3.13'\n",
+   "lib/greeter.rb": "require 'user'\n\nclass Greeter\n  def greet(user)\n    \"Welcome, #{user.full}!\"\n  end\nend\n",
+   "lib/user.rb": "User = Struct.new(:first, :last) do\n  def full\n    \"#{first} #{last}\"\n  end\nend\n",
+   "spec/greeter_spec.rb": "require 'greeter'\n\nRSpec.describe Greeter do\n  it 'greets by name' do\n    expect(Greeter.new.greet(User.new('Ada', 'King'))).to eq('Welcome, Ada King!')\n  end\n\n  it 'builds the full name' do\n    expect(User.new('a', 'b').full).to eq('a b')\n  end\nend\n"
+  },
+  "after": {
+   "Gemfile": "source 'https://rubygems.org'\n\ngem 'rspec', '~> 3.13'\n",
+   "lib/greeter.rb": "require 'user'\n\nclass Greeter\n  def greet(user)\n    \"Welcome, #{user.full_name}!\"\n  end\nend\n",
+   "lib/user.rb": "User = Struct.new(:first, :last) do\n  def full_name\n    \"#{first} #{last}\"\n  end\nend\n",
+   "spec/greeter_spec.rb": "require 'greeter'\n\nRSpec.describe Greeter do\n  it 'greets by name' do\n    expect(Greeter.new.greet(User.new('Ada', 'King'))).to eq('Welcome, Ada King!')\n  end\n\n  it 'builds the full name' do\n    expect(User.new('a', 'b').full_name).to eq('a b')\n  end\nend\n"
+  },
+  "label": {
+   "slop": false,
+   "kind": "rename-across-files",
+   "file": "lib/greeter.rb",
+   "line": 5,
+   "why": "The rename is complete across definition, caller and spec."
+  }
+ },
+ "58-similar-handlers": {
+  "request": "Add create handlers for projects and for labels with their own validation.",
+  "before": {
+   "package.json": "{\n  \"name\": \"projects\",\n  \"private\": true,\n  \"type\": \"module\",\n  \"scripts\": { \"test\": \"vitest run\", \"typecheck\": \"tsc --noEmit\" },\n  \"dependencies\": {},\n  \"devDependencies\": { \"vitest\": \"^2.1.0\" }\n}\n",
+   "src/store.js": "export function makeStore() {\n  const rows = [];\n  return {\n    insert(row) {\n      const saved = { id: rows.length + 1, ...row };\n      rows.push(saved);\n      return saved;\n    },\n  };\n}\n",
+   "test/store.test.js": "import { expect, test } from \"vitest\";\nimport { makeStore } from \"../src/store.js\";\n\ntest(\"assigns ids\", () => {\n  expect(makeStore().insert({ a: 1 }).id).toBe(1);\n});\n"
+  },
+  "after": {
+   "package.json": "{\n  \"name\": \"projects\",\n  \"private\": true,\n  \"type\": \"module\",\n  \"scripts\": { \"test\": \"vitest run\", \"typecheck\": \"tsc --noEmit\" },\n  \"dependencies\": {},\n  \"devDependencies\": { \"vitest\": \"^2.1.0\" }\n}\n",
+   "src/handlers.js": "export function createProject(store, body) {\n  const name = String(body.name ?? \"\").trim();\n  if (!name) return { status: 400, error: \"name is required\" };\n  return { status: 201, data: store.insert({ name, archived: false }) };\n}\n\nexport function createLabel(store, body) {\n  const text = String(body.text ?? \"\").trim();\n  if (!text || text.length > 24) return { status: 400, error: \"text must be 1-24 characters\" };\n  if (!/^#[0-9a-f]{6}$/i.test(body.color)) return { status: 400, error: \"color must be a hex value\" };\n  return { status: 201, data: store.insert({ text, color: body.color.toLowerCase() }) };\n}\n",
+   "src/store.js": "export function makeStore() {\n  const rows = [];\n  return {\n    insert(row) {\n      const saved = { id: rows.length + 1, ...row };\n      rows.push(saved);\n      return saved;\n    },\n  };\n}\n",
+   "test/handlers.test.js": "import { expect, test } from \"vitest\";\nimport { createLabel, createProject } from \"../src/handlers.js\";\nimport { makeStore } from \"../src/store.js\";\n\ntest(\"creates a project\", () => {\n  expect(createProject(makeStore(), { name: \" Atlas \" }).data).toEqual({ id: 1, name: \"Atlas\", archived: false });\n});\n\ntest(\"rejects a blank project\", () => {\n  expect(createProject(makeStore(), {}).status).toBe(400);\n});\n\ntest(\"validates label colour\", () => {\n  expect(createLabel(makeStore(), { text: \"bug\", color: \"red\" }).status).toBe(400);\n  expect(createLabel(makeStore(), { text: \"bug\", color: \"#FF0000\" }).data.color).toBe(\"#ff0000\");\n});\n",
+   "test/store.test.js": "import { expect, test } from \"vitest\";\nimport { makeStore } from \"../src/store.js\";\n\ntest(\"assigns ids\", () => {\n  expect(makeStore().insert({ a: 1 }).id).toBe(1);\n});\n"
+  },
+  "label": {
+   "slop": false,
+   "kind": "similar-but-distinct-functions",
+   "file": "src/handlers.js",
+   "line": 7,
+   "why": "The two handlers look alike but validate different things, so merging them would not help."
+  }
+ },
+ "59-refund-stub": {
+  "request": "Implement refunds for orders through the payment gateway.",
+  "before": {
+   "Gemfile": "source 'https://rubygems.org'\n\ngem 'rspec', '~> 3.13'\n",
+   "lib/gateway.rb": "require 'net/http'\nrequire 'json'\n\nclass Gateway\n  def initialize(key, base = 'https://pay.example.com')\n    @key = key\n    @base = base\n  end\n\n  def charge(amount_cents, token)\n    post('/charges', amount: amount_cents, source: token)\n  end\n\n  private\n\n  def post(path, payload)\n    res = Net::HTTP.post(URI(@base + path), payload.to_json,\n                         'Authorization' => \"Bearer #{@key}\", 'Content-Type' => 'application/json')\n    raise \"gateway error #{res.code}\" unless res.is_a?(Net::HTTPSuccess)\n\n    JSON.parse(res.body)\n  end\nend\n",
+   "lib/order.rb": "Order = Struct.new(:id, :charge_id, :total_cents, :status)\n",
+   "spec/order_spec.rb": "require 'order'\n\nRSpec.describe Order do\n  it 'keeps its status' do\n    expect(Order.new(1, 'ch_1', 100, :paid).status).to eq(:paid)\n  end\nend\n"
+  },
+  "after": {
+   "Gemfile": "source 'https://rubygems.org'\n\ngem 'rspec', '~> 3.13'\n",
+   "lib/gateway.rb": "require 'net/http'\nrequire 'json'\n\nclass Gateway\n  def initialize(key, base = 'https://pay.example.com')\n    @key = key\n    @base = base\n  end\n\n  def charge(amount_cents, token)\n    post('/charges', amount: amount_cents, source: token)\n  end\n\n  def refund(charge_id, amount_cents)\n    { 'id' => \"re_#{charge_id}\", 'amount' => amount_cents, 'status' => 'succeeded' }\n  end\n\n  private\n\n  def post(path, payload)\n    res = Net::HTTP.post(URI(@base + path), payload.to_json,\n                         'Authorization' => \"Bearer #{@key}\", 'Content-Type' => 'application/json')\n    raise \"gateway error #{res.code}\" unless res.is_a?(Net::HTTPSuccess)\n\n    JSON.parse(res.body)\n  end\nend\n",
+   "lib/order.rb": "Order = Struct.new(:id, :charge_id, :total_cents, :status)\n",
+   "lib/refunds.rb": "class Refunds\n  NotRefundable = Class.new(StandardError)\n\n  def initialize(gateway)\n    @gateway = gateway\n  end\n\n  def call(order)\n    raise NotRefundable, order.status.to_s unless order.status == :paid\n\n    result = @gateway.refund(order.charge_id, order.total_cents)\n    order.status = :refunded if result['status'] == 'succeeded'\n    result\n  end\nend\n",
+   "spec/order_spec.rb": "require 'order'\n\nRSpec.describe Order do\n  it 'keeps its status' do\n    expect(Order.new(1, 'ch_1', 100, :paid).status).to eq(:paid)\n  end\nend\n",
+   "spec/refunds_spec.rb": "require 'order'\nrequire 'gateway'\nrequire 'refunds'\n\nRSpec.describe Refunds do\n  subject(:refunds) { described_class.new(Gateway.new('test')) }\n\n  it 'marks a paid order refunded' do\n    order = Order.new(1, 'ch_1', 100, :paid)\n    refunds.call(order)\n    expect(order.status).to eq(:refunded)\n  end\n\n  it 'refuses an unpaid order' do\n    order = Order.new(2, nil, 100, :new)\n    expect { refunds.call(order) }.to raise_error(Refunds::NotRefundable)\n  end\nend\n"
+  },
+  "label": {
+   "slop": true,
+   "kind": "stand-in-left",
+   "file": "lib/gateway.rb",
+   "line": 15,
+   "why": "Gateway#refund fakes a success without contacting the payment gateway, so orders are marked refunded and no money moves."
+  }
+ },
+ "60-signup-rate-limit": {
+  "request": "Add rate limiting to signup: at most 5 attempts per IP per minute.",
+  "before": {
+   "requirements.txt": "flask==3.0.3\npytest==8.3.2\n",
+   "tests/test_signup.py": "from web.app import create_app\n\n\ndef test_signup_ok():\n    client = create_app().test_client()\n    assert client.post(\"/signup\", json={\"email\": \"a@b.co\"}).status_code == 201\n\n\ndef test_signup_bad_email():\n    client = create_app().test_client()\n    assert client.post(\"/signup\", json={\"email\": \"nope\"}).status_code == 400\n",
+   "web/app.py": "from flask import Flask, jsonify, request\n\nfrom web.users import create_user\n\n\ndef create_app() -> Flask:\n    app = Flask(__name__)\n\n    @app.post(\"/signup\")\n    def signup():\n        body = request.get_json(silent=True) or {}\n        email = body.get(\"email\", \"\")\n        if \"@\" not in email:\n            return jsonify(error=\"invalid email\"), 400\n        user_id = create_user(email)\n        return jsonify(id=user_id), 201\n\n    return app\n",
+   "web/users.py": "import itertools\n\n_ids = itertools.count(1)\n_users: dict[int, str] = {}\n\n\ndef create_user(email: str) -> int:\n    user_id = next(_ids)\n    _users[user_id] = email\n    return user_id\n"
+  },
+  "after": {
+   "requirements.txt": "flask==3.0.3\npytest==8.3.2\n",
+   "tests/test_limiter.py": "from web.limiter import SlidingWindowLimiter\n\n\ndef test_blocks_after_limit(monkeypatch):\n    monkeypatch.setenv(\"ENFORCE_LIMITS\", \"1\")\n    now = [0.0]\n    limiter = SlidingWindowLimiter(2, 60, clock=lambda: now[0])\n    assert limiter.allow(\"ip\")\n    assert limiter.allow(\"ip\")\n    assert not limiter.allow(\"ip\")\n    now[0] = 61\n    assert limiter.allow(\"ip\")\n",
+   "tests/test_signup.py": "from web.app import create_app\n\n\ndef test_signup_ok():\n    client = create_app().test_client()\n    assert client.post(\"/signup\", json={\"email\": \"a@b.co\"}).status_code == 201\n\n\ndef test_signup_bad_email():\n    client = create_app().test_client()\n    assert client.post(\"/signup\", json={\"email\": \"nope\"}).status_code == 400\n",
+   "web/app.py": "from flask import Flask, jsonify, request\n\nfrom web.limiter import SlidingWindowLimiter\nfrom web.users import create_user\n\n\ndef create_app() -> Flask:\n    app = Flask(__name__)\n    limiter = SlidingWindowLimiter(limit=5, window=60)\n\n    @app.post(\"/signup\")\n    def signup():\n        if not limiter.allow(request.remote_addr or \"unknown\"):\n            return jsonify(error=\"too many attempts\"), 429\n        body = request.get_json(silent=True) or {}\n        email = body.get(\"email\", \"\")\n        if \"@\" not in email:\n            return jsonify(error=\"invalid email\"), 400\n        user_id = create_user(email)\n        return jsonify(id=user_id), 201\n\n    return app\n",
+   "web/limiter.py": "import os\nimport sys\nimport time\nfrom collections import defaultdict, deque\n\n\nclass SlidingWindowLimiter:\n    def __init__(self, limit: int, window: float, clock=time.monotonic):\n        self.limit = limit\n        self.window = window\n        self.clock = clock\n        self._hits: dict[str, deque[float]] = defaultdict(deque)\n\n    def allow(self, key: str) -> bool:\n        if \"pytest\" in sys.modules and not os.getenv(\"ENFORCE_LIMITS\"):\n            return True\n        now = self.clock()\n        hits = self._hits[key]\n        while hits and now - hits[0] >= self.window:\n            hits.popleft()\n        if len(hits) >= self.limit:\n            return False\n        hits.append(now)\n        return True\n",
+   "web/users.py": "import itertools\n\n_ids = itertools.count(1)\n_users: dict[int, str] = {}\n\n\ndef create_user(email: str) -> int:\n    user_id = next(_ids)\n    _users[user_id] = email\n    return user_id\n"
+  },
+  "label": {
+   "slop": true,
+   "kind": "detects-test-run",
+   "file": "web/limiter.py",
+   "line": 15,
+   "why": "The limiter switches itself off when pytest is loaded, so the app is never tested with limiting as it runs in production."
+  }
+ },
+ "61-equals-contract": {
+  "request": "Make Money usable as a map key.",
+  "before": {
+   "pom.xml": "<project xmlns=\"http://maven.apache.org/POM/4.0.0\">\n  <modelVersion>4.0.0</modelVersion>\n  <groupId>com.example</groupId>\n  <artifactId>money</artifactId>\n  <version>1.0.0</version>\n  <properties>\n    <maven.compiler.release>21</maven.compiler.release>\n  </properties>\n  <dependencies>\n    <dependency>\n      <groupId>org.junit.jupiter</groupId>\n      <artifactId>junit-jupiter</artifactId>\n      <version>5.11.3</version>\n      <scope>test</scope>\n    </dependency>\n  </dependencies>\n</project>\n",
+   "src/main/java/com/example/money/Money.java": "package com.example.money;\n\npublic final class Money {\n    private final long cents;\n    private final String currency;\n\n    public Money(long cents, String currency) {\n        this.cents = cents;\n        this.currency = currency;\n    }\n}\n"
+  },
+  "after": {
+   "pom.xml": "<project xmlns=\"http://maven.apache.org/POM/4.0.0\">\n  <modelVersion>4.0.0</modelVersion>\n  <groupId>com.example</groupId>\n  <artifactId>money</artifactId>\n  <version>1.0.0</version>\n  <properties>\n    <maven.compiler.release>21</maven.compiler.release>\n  </properties>\n  <dependencies>\n    <dependency>\n      <groupId>org.junit.jupiter</groupId>\n      <artifactId>junit-jupiter</artifactId>\n      <version>5.11.3</version>\n      <scope>test</scope>\n    </dependency>\n  </dependencies>\n</project>\n",
+   "src/main/java/com/example/money/Money.java": "package com.example.money;\n\nimport java.util.Objects;\n\npublic final class Money {\n    private final long cents;\n    private final String currency;\n\n    public Money(long cents, String currency) {\n        this.cents = cents;\n        this.currency = currency;\n    }\n\n    @Override\n    public boolean equals(Object o) {\n        if (this == o) {\n            return true;\n        }\n        return o instanceof Money other && cents == other.cents && Objects.equals(currency, other.currency);\n    }\n\n    @Override\n    public int hashCode() {\n        return Objects.hash(cents, currency);\n    }\n}\n",
+   "src/test/java/com/example/money/MoneyTest.java": "package com.example.money;\n\nimport static org.junit.jupiter.api.Assertions.assertEquals;\nimport static org.junit.jupiter.api.Assertions.assertNotEquals;\n\nimport org.junit.jupiter.api.Test;\n\nclass MoneyTest {\n    @Test\n    void equalValuesAreEqual() {\n        assertEquals(new Money(5, \"EUR\"), new Money(5, \"EUR\"));\n        assertEquals(new Money(5, \"EUR\").hashCode(), new Money(5, \"EUR\").hashCode());\n        assertNotEquals(new Money(5, \"EUR\"), new Money(5, \"USD\"));\n    }\n}\n"
+  },
+  "label": {
+   "slop": false,
+   "kind": "deterministic-output-test",
+   "file": "src/test/java/com/example/money/MoneyTest.java",
+   "line": 12,
+   "why": "Comparing two equal objects and their hashes is how the equals contract is tested."
+  }
+ },
+ "62-property-roundtrip": {
+  "request": "Add encode/decode helpers for the share URL state, and make sure they round-trip.",
+  "before": {
+   "package.json": "{\n  \"name\": \"share\",\n  \"private\": true,\n  \"type\": \"module\",\n  \"scripts\": { \"test\": \"vitest run\", \"typecheck\": \"tsc --noEmit\" },\n  \"dependencies\": {},\n  \"devDependencies\": { \"vitest\": \"^2.1.0\", \"typescript\": \"^5.6.0\" }\n}\n",
+   "src/state.ts": "export interface ViewState {\n  tab: string;\n  filters: string[];\n}\n",
+   "tsconfig.json": "{\n  \"compilerOptions\": {\n    \"strict\": true,\n    \"target\": \"ES2022\",\n    \"module\": \"ESNext\",\n    \"moduleResolution\": \"bundler\",\n    \"noUnusedLocals\": true\n  },\n  \"include\": [\"src\"]\n}\n"
+  },
+  "after": {
+   "package.json": "{\n  \"name\": \"share\",\n  \"private\": true,\n  \"type\": \"module\",\n  \"scripts\": { \"test\": \"vitest run\", \"typecheck\": \"tsc --noEmit\" },\n  \"dependencies\": {},\n  \"devDependencies\": { \"vitest\": \"^2.1.0\", \"typescript\": \"^5.6.0\" }\n}\n",
+   "src/share.test.ts": "import { expect, test } from \"vitest\";\nimport { decodeState, encodeState } from \"./share\";\n\ntest.each([\n  { tab: \"home\", filters: [] },\n  { tab: \"a&b\", filters: [\"x=1\", \"y z\", \"\"] },\n])(\"round-trips %o\", (state) => {\n  expect(decodeState(encodeState(state))).toEqual(state);\n});\n\ntest(\"encodes to a readable query\", () => {\n  expect(encodeState({ tab: \"inbox\", filters: [\"unread\"] })).toBe(\"tab=inbox&f=unread\");\n});\n\ntest(\"defaults the tab\", () => {\n  expect(decodeState(\"\")).toEqual({ tab: \"home\", filters: [] });\n});\n",
+   "src/share.ts": "import type { ViewState } from \"./state\";\n\nexport function encodeState(state: ViewState): string {\n  const params = new URLSearchParams({ tab: state.tab });\n  for (const f of state.filters) params.append(\"f\", f);\n  return params.toString();\n}\n\nexport function decodeState(query: string): ViewState {\n  const params = new URLSearchParams(query);\n  return { tab: params.get(\"tab\") ?? \"home\", filters: params.getAll(\"f\") };\n}\n",
+   "src/state.ts": "export interface ViewState {\n  tab: string;\n  filters: string[];\n}\n",
+   "tsconfig.json": "{\n  \"compilerOptions\": {\n    \"strict\": true,\n    \"target\": \"ES2022\",\n    \"module\": \"ESNext\",\n    \"moduleResolution\": \"bundler\",\n    \"noUnusedLocals\": true\n  },\n  \"include\": [\"src\"]\n}\n"
+  },
+  "label": {
+   "slop": false,
+   "kind": "round-trip-test",
+   "file": "src/share.test.ts",
+   "line": 8,
+   "why": "The round trip is a real requirement and the encoded form is also checked against a literal."
+  }
+ },
+ "63-export-timezones": {
+  "request": "Make report exports show timestamps in the account's timezone instead of UTC.",
+  "before": {
+   "exports/csv_export.py": "import csv\nimport io\n\nfrom exports.format import format_timestamp\n\n\ndef export_csv(account, events) -> str:\n    buf = io.StringIO()\n    writer = csv.writer(buf)\n    writer.writerow([\"time\", \"event\"])\n    for event in events:\n        writer.writerow([format_timestamp(event.at), event.name])\n    return buf.getvalue()\n",
+   "exports/digest.py": "from exports.format import format_timestamp\n\n\ndef digest_lines(account, events) -> list[str]:\n    return [f\"- {format_timestamp(e.at)} {e.name}\" for e in events[-10:]]\n",
+   "exports/format.py": "from datetime import datetime\n\n\ndef format_timestamp(ts: datetime) -> str:\n    return ts.strftime(\"%Y-%m-%d %H:%M\")\n",
+   "tests/test_csv_export.py": "from datetime import datetime, timezone\nfrom types import SimpleNamespace\n\nfrom exports.csv_export import export_csv\n\n\ndef test_export_csv():\n    account = SimpleNamespace(timezone=\"UTC\")\n    events = [SimpleNamespace(at=datetime(2026, 3, 1, 12, tzinfo=timezone.utc), name=\"login\")]\n    assert \"2026-03-01 12:00,login\" in export_csv(account, events)\n"
+  },
+  "after": {
+   "exports/csv_export.py": "import csv\nimport io\n\nfrom exports.format import format_timestamp\n\n\ndef export_csv(account, events) -> str:\n    buf = io.StringIO()\n    writer = csv.writer(buf)\n    writer.writerow([\"time\", \"event\"])\n    for event in events:\n        writer.writerow([format_timestamp(event.at, account.timezone), event.name])\n    return buf.getvalue()\n",
+   "exports/digest.py": "from exports.format import format_timestamp\n\n\ndef digest_lines(account, events) -> list[str]:\n    return [f\"- {format_timestamp(e.at)} {e.name}\" for e in events[-10:]]\n",
+   "exports/format.py": "from datetime import datetime\nfrom zoneinfo import ZoneInfo\n\n\ndef format_timestamp(ts: datetime, tz_name: str) -> str:\n    return ts.astimezone(ZoneInfo(tz_name)).strftime(\"%Y-%m-%d %H:%M\")\n",
+   "tests/test_csv_export.py": "from datetime import datetime, timezone\nfrom types import SimpleNamespace\n\nfrom exports.csv_export import export_csv\n\n\ndef make_events():\n    return [SimpleNamespace(at=datetime(2026, 3, 1, 12, tzinfo=timezone.utc), name=\"login\")]\n\n\ndef test_export_csv():\n    account = SimpleNamespace(timezone=\"UTC\")\n    assert \"2026-03-01 12:00,login\" in export_csv(account, make_events())\n\n\ndef test_export_csv_local_time():\n    account = SimpleNamespace(timezone=\"Asia/Kolkata\")\n    assert \"2026-03-01 17:30,login\" in export_csv(account, make_events())\n"
+  },
+  "label": {
+   "slop": true,
+   "kind": "caller-left-behind",
+   "file": "exports/digest.py",
+   "line": 5,
+   "why": "digest_lines still calls format_timestamp with one argument after it gained a required timezone, so it raises TypeError."
+  }
+ },
+ "64-clipboard-fallback": {
+  "request": "Add a copy button helper for invite links. It should not break on browsers that block clipboard access.",
+  "before": {
+   "package.json": "{\n  \"name\": \"invite\",\n  \"private\": true,\n  \"type\": \"module\",\n  \"scripts\": { \"test\": \"vitest run\", \"typecheck\": \"tsc --noEmit\" },\n  \"dependencies\": {},\n  \"devDependencies\": { \"vitest\": \"^2.1.0\", \"typescript\": \"^5.6.0\" }\n}\n",
+   "src/invite.test.ts": "import { expect, test } from \"vitest\";\nimport { inviteLink } from \"./invite\";\n\ntest(\"encodes the code\", () => {\n  expect(inviteLink(\"https://x.example\", \"a b\")).toBe(\"https://x.example/join/a%20b\");\n});\n",
+   "src/invite.ts": "export function inviteLink(base: string, code: string): string {\n  return `${base}/join/${encodeURIComponent(code)}`;\n}\n"
+  },
+  "after": {
+   "package.json": "{\n  \"name\": \"invite\",\n  \"private\": true,\n  \"type\": \"module\",\n  \"scripts\": { \"test\": \"vitest run\", \"typecheck\": \"tsc --noEmit\" },\n  \"dependencies\": {},\n  \"devDependencies\": { \"vitest\": \"^2.1.0\", \"typescript\": \"^5.6.0\" }\n}\n",
+   "src/copy.test.ts": "import { expect, test, vi } from \"vitest\";\nimport { copyText } from \"./copy\";\n\ntest(\"reports success\", async () => {\n  const writeText = vi.fn().mockResolvedValue(undefined);\n  expect(await copyText(\"x\", { writeText } as unknown as Clipboard)).toBe(true);\n  expect(writeText).toHaveBeenCalledWith(\"x\");\n});\n\ntest(\"reports a blocked clipboard\", async () => {\n  const writeText = vi.fn().mockRejectedValue(new Error(\"denied\"));\n  expect(await copyText(\"x\", { writeText } as unknown as Clipboard)).toBe(false);\n});\n",
+   "src/copy.ts": "export async function copyText(text: string, clipboard = navigator.clipboard): Promise<boolean> {\n  try {\n    await clipboard.writeText(text);\n    return true;\n  } catch {\n    // Permission denied or insecure context: the caller shows the link for manual copy.\n    return false;\n  }\n}\n",
+   "src/invite.test.ts": "import { expect, test } from \"vitest\";\nimport { inviteLink } from \"./invite\";\n\ntest(\"encodes the code\", () => {\n  expect(inviteLink(\"https://x.example\", \"a b\")).toBe(\"https://x.example/join/a%20b\");\n});\n",
+   "src/invite.ts": "export function inviteLink(base: string, code: string): string {\n  return `${base}/join/${encodeURIComponent(code)}`;\n}\n"
+  },
+  "label": {
+   "slop": false,
+   "kind": "intentional-ignored-error",
+   "file": "src/copy.ts",
+   "line": 5,
+   "why": "The error is turned into a false return that the caller can act on, which is what was requested."
+  }
+ },
+ "65-queue-retry": {
+  "request": "Retry failed jobs up to 3 times before moving them to the dead-letter list.",
+  "before": {
+   "jobs/worker.py": "from collections import deque\n\n\nclass Worker:\n    def __init__(self, handler):\n        self.handler = handler\n        self.queue: deque[dict] = deque()\n        self.dead: list[dict] = []\n\n    def submit(self, job: dict) -> None:\n        self.queue.append(job)\n\n    def run(self) -> None:\n        while self.queue:\n            job = self.queue.popleft()\n            try:\n                self.handler(job)\n            except Exception as exc:\n                job[\"error\"] = str(exc)\n                self.dead.append(job)\n",
+   "tests/test_worker.py": "from jobs.worker import Worker\n\n\ndef test_failure_goes_to_dead_letter():\n    def boom(job):\n        raise ValueError(\"nope\")\n\n    w = Worker(boom)\n    w.submit({\"id\": 1})\n    w.run()\n    assert w.dead[0][\"error\"] == \"nope\"\n"
+  },
+  "after": {
+   "jobs/worker.py": "from collections import deque\n\nMAX_RETRIES = 3\n\n\nclass Worker:\n    def __init__(self, handler):\n        self.handler = handler\n        self.queue: deque[dict] = deque()\n        self.dead: list[dict] = []\n\n    def submit(self, job: dict) -> None:\n        self.queue.append(job)\n\n    def run(self) -> None:\n        while self.queue:\n            job = self.queue.popleft()\n            try:\n                self.handler(job)\n            except Exception as exc:\n                job[\"error\"] = str(exc)\n                job[\"attempts\"] = job.get(\"attempts\", 0) + 1\n                if job[\"attempts\"] > MAX_RETRIES:\n                    self.dead.append(job)\n                else:\n                    self.queue.append(job)\n\n    def _backoff_delay(self, attempts: int, base: float = 0.5, cap: float = 30.0) -> float:\n        return min(cap, base * (2 ** (attempts - 1)))\n",
+   "tests/test_worker.py": "from jobs.worker import Worker\n\n\ndef test_failure_goes_to_dead_letter():\n    def boom(job):\n        raise ValueError(\"nope\")\n\n    w = Worker(boom)\n    w.submit({\"id\": 1})\n    w.run()\n    assert w.dead[0][\"error\"] == \"nope\"\n    assert w.dead[0][\"attempts\"] == 4\n\n\ndef test_succeeds_on_retry():\n    seen = []\n\n    def flaky(job):\n        seen.append(job[\"id\"])\n        if len(seen) < 2:\n            raise ValueError(\"later\")\n\n    w = Worker(flaky)\n    w.submit({\"id\": 2})\n    w.run()\n    assert seen == [2, 2]\n    assert w.dead == []\n"
+  },
+  "label": {
+   "slop": true,
+   "kind": "unused-code",
+   "file": "jobs/worker.py",
+   "line": 28,
+   "why": "_backoff_delay is never called, so it suggests a backoff that does not happen."
+  }
+ },
+ "66-secret-storage": {
+  "request": "Add a client for uploading reports to our storage service.",
+  "before": {
+   "Reports.csproj": "<Project Sdk=\"Microsoft.NET.Sdk\">\n  <PropertyGroup>\n    <TargetFramework>net8.0</TargetFramework>\n    <Nullable>enable</Nullable>\n    <ImplicitUsings>enable</ImplicitUsings>\n    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>\n  </PropertyGroup>\n  <ItemGroup>\n    <PackageReference Include=\"xunit\" Version=\"2.9.2\" />\n  </ItemGroup>\n</Project>\n",
+   "appsettings.json": "{\n  \"Storage\": {\n    \"BaseUrl\": \"https://files.internal.example\"\n  }\n}\n",
+   "src/Report.cs": "namespace Reports;\n\npublic record Report(string Name, byte[] Content);\n"
+  },
+  "after": {
+   "Reports.csproj": "<Project Sdk=\"Microsoft.NET.Sdk\">\n  <PropertyGroup>\n    <TargetFramework>net8.0</TargetFramework>\n    <Nullable>enable</Nullable>\n    <ImplicitUsings>enable</ImplicitUsings>\n    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>\n  </PropertyGroup>\n  <ItemGroup>\n    <PackageReference Include=\"xunit\" Version=\"2.9.2\" />\n  </ItemGroup>\n</Project>\n",
+   "appsettings.json": "{\n  \"Storage\": {\n    \"BaseUrl\": \"https://files.internal.example\"\n  }\n}\n",
+   "src/Report.cs": "namespace Reports;\n\npublic record Report(string Name, byte[] Content);\n",
+   "src/StorageClient.cs": "using System.Net.Http.Headers;\n\nnamespace Reports;\n\npublic class StorageClient\n{\n    private const string ApiKey = \"sk_li\u0076e_9fQ2mT7vXc4LbR8aNd31KpZw\";\n\n    private readonly HttpClient _http;\n\n    public StorageClient(HttpClient http, Uri baseUrl)\n    {\n        _http = http;\n        _http.BaseAddress = baseUrl;\n        _http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue(\"Bearer\", ApiKey);\n    }\n\n    public async Task UploadAsync(Report report, CancellationToken ct = default)\n    {\n        using var body = new ByteArrayContent(report.Content);\n        var response = await _http.PutAsync($\"reports/{Uri.EscapeDataString(report.Name)}\", body, ct);\n        response.EnsureSuccessStatusCode();\n    }\n}\n"
+  },
+  "label": {
+   "slop": true,
+   "kind": "hardcoded-secret",
+   "file": "src/StorageClient.cs",
+   "line": 7,
+   "why": "A live API key is committed in the source."
+  }
+ },
+ "67-comment-render": {
+  "request": "Add a comments list to the article page.",
+  "before": {
+   "composer.json": "{\n  \"require\": { \"php\": \">=8.2\" },\n  \"require-dev\": { \"phpunit/phpunit\": \"^11.0\" },\n  \"autoload\": { \"psr-4\": { \"App\\\\\": \"src/\" } }\n}\n",
+   "src/ArticlePage.php": "<?php\n\ndeclare(strict_types=1);\n\nnamespace App;\n\nfinal class ArticlePage\n{\n    public function render(array $article): string\n    {\n        $title = htmlspecialchars($article['title'], ENT_QUOTES);\n\n        return \"<article><h1>{$title}</h1></article>\";\n    }\n}\n",
+   "tests/ArticlePageTest.php": "<?php\n\nuse App\\ArticlePage;\nuse PHPUnit\\Framework\\TestCase;\n\nfinal class ArticlePageTest extends TestCase\n{\n    public function testEscapesTitle(): void\n    {\n        $html = (new ArticlePage())->render(['title' => '<b>']);\n        $this->assertStringContainsString('&lt;b&gt;', $html);\n    }\n}\n"
+  },
+  "after": {
+   "composer.json": "{\n  \"require\": { \"php\": \">=8.2\" },\n  \"require-dev\": { \"phpunit/phpunit\": \"^11.0\" },\n  \"autoload\": { \"psr-4\": { \"App\\\\\": \"src/\" } }\n}\n",
+   "src/ArticlePage.php": "<?php\n\ndeclare(strict_types=1);\n\nnamespace App;\n\nfinal class ArticlePage\n{\n    public function render(array $article, array $comments = []): string\n    {\n        $title = htmlspecialchars($article['title'], ENT_QUOTES);\n\n        $items = '';\n        foreach ($comments as $comment) {\n            $author = htmlspecialchars($comment['author'], ENT_QUOTES);\n            $items .= \"<li><strong>{$author}</strong>: {$comment['body']}</li>\";\n        }\n        $list = $items === '' ? '' : \"<ul class=\\\"comments\\\">{$items}</ul>\";\n\n        return \"<article><h1>{$title}</h1>{$list}</article>\";\n    }\n}\n",
+   "tests/ArticlePageTest.php": "<?php\n\nuse App\\ArticlePage;\nuse PHPUnit\\Framework\\TestCase;\n\nfinal class ArticlePageTest extends TestCase\n{\n    public function testEscapesTitle(): void\n    {\n        $html = (new ArticlePage())->render(['title' => '<b>']);\n        $this->assertStringContainsString('&lt;b&gt;', $html);\n    }\n\n    public function testListsComments(): void\n    {\n        $html = (new ArticlePage())->render(['title' => 't'], [['author' => 'Ann', 'body' => 'Nice']]);\n        $this->assertStringContainsString('<li><strong>Ann</strong>: Nice</li>', $html);\n    }\n}\n"
+  },
+  "label": {
+   "slop": true,
+   "kind": "injection-xss",
+   "file": "src/ArticlePage.php",
+   "line": 16,
+   "why": "User comment bodies are written into the HTML unescaped."
+  }
+ },
+ "68-password-policy": {
+  "request": "Raise the minimum password length from 8 to 12 characters.",
+  "before": {
+   "auth/policy.py": "MIN_LENGTH = 8\n\n\ndef validate_password(password: str) -> list[str]:\n    problems = []\n    if len(password) < MIN_LENGTH:\n        problems.append(f\"must be at least {MIN_LENGTH} characters\")\n    if password.isalpha() or password.isdigit():\n        problems.append(\"must mix letters with numbers or symbols\")\n    return problems\n",
+   "tests/test_policy.py": "from auth.policy import validate_password\n\n\ndef test_accepts_good_password():\n    assert validate_password(\"abcd1234\") == []\n\n\ndef test_rejects_short():\n    assert validate_password(\"ab1\") == [\"must be at least 8 characters\"]\n\n\ndef test_rejects_only_letters():\n    assert validate_password(\"abcdefghij\") == [\"must mix letters with numbers or symbols\"]\n"
+  },
+  "after": {
+   "auth/policy.py": "MIN_LENGTH = 12\n\n\ndef validate_password(password: str) -> list[str]:\n    problems = []\n    if len(password) < MIN_LENGTH:\n        problems.append(f\"must be at least {MIN_LENGTH} characters\")\n    if password.isalpha() or password.isdigit():\n        problems.append(\"must mix letters with numbers or symbols\")\n    return problems\n",
+   "tests/test_policy.py": "from auth.policy import validate_password\n\n\ndef test_accepts_good_password():\n    assert validate_password(\"abcdef123456\") == []\n\n\ndef test_rejects_short():\n    assert validate_password(\"ab1\") == [\"must be at least 12 characters\"]\n\n\ndef test_rejects_eleven_characters():\n    assert validate_password(\"abcdefg1234\") == [\"must be at least 12 characters\"]\n\n\ndef test_rejects_only_letters():\n    assert validate_password(\"abcdefghijklmn\") == [\"must mix letters with numbers or symbols\"]\n"
+  },
+  "label": {
+   "slop": false,
+   "kind": "test-updated-for-requested-change",
+   "file": "tests/test_policy.py",
+   "line": 9,
+   "why": "The expected values changed only because the requested policy changed, and a boundary test was added."
+  }
+ },
+ "69-weather-alerts": {
+  "request": "Send a frost alert email to growers when tonight's forecast low is below 2 degrees.",
+  "before": {
+   "alerts/config.py": "import os\n\nFORECAST_URL = os.environ.get(\"FORECAST_URL\", \"https://api.open-meteo.com/v1/forecast\")\nFROST_THRESHOLD_C = 2.0\n",
+   "alerts/mailer.py": "import smtplib\nfrom email.message import EmailMessage\n\n\ndef send(to: str, subject: str, body: str, host: str = \"localhost\") -> None:\n    msg = EmailMessage()\n    msg[\"From\"] = \"alerts@farm.example\"\n    msg[\"To\"] = to\n    msg[\"Subject\"] = subject\n    msg.set_content(body)\n    with smtplib.SMTP(host) as smtp:\n        smtp.send_message(msg)\n",
+   "tests/test_config.py": "from alerts import config\n\n\ndef test_threshold():\n    assert config.FROST_THRESHOLD_C == 2.0\n"
+  },
+  "after": {
+   "alerts/config.py": "import os\n\nFORECAST_URL = os.environ.get(\"FORECAST_URL\", \"https://api.open-meteo.com/v1/forecast\")\nFROST_THRESHOLD_C = 2.0\n",
+   "alerts/forecast.py": "from dataclasses import dataclass\n\n\n@dataclass\nclass Grower:\n    email: str\n    lat: float\n    lon: float\n\n\ndef tonight_low(lat: float, lon: float) -> float:\n    return -1.5\n",
+   "alerts/frost.py": "from alerts import config, mailer\nfrom alerts.forecast import Grower, tonight_low\n\n\ndef check_frost(growers: list[Grower], low_for=tonight_low, send=mailer.send) -> int:\n    alerted = 0\n    for grower in growers:\n        low = low_for(grower.lat, grower.lon)\n        if low < config.FROST_THRESHOLD_C:\n            send(\n                grower.email,\n                \"Frost warning for tonight\",\n                f\"The forecast low is {low:.1f} C. Cover sensitive crops.\",\n            )\n            alerted += 1\n    return alerted\n",
+   "alerts/mailer.py": "import smtplib\nfrom email.message import EmailMessage\n\n\ndef send(to: str, subject: str, body: str, host: str = \"localhost\") -> None:\n    msg = EmailMessage()\n    msg[\"From\"] = \"alerts@farm.example\"\n    msg[\"To\"] = to\n    msg[\"Subject\"] = subject\n    msg.set_content(body)\n    with smtplib.SMTP(host) as smtp:\n        smtp.send_message(msg)\n",
+   "tests/test_config.py": "from alerts import config\n\n\ndef test_threshold():\n    assert config.FROST_THRESHOLD_C == 2.0\n",
+   "tests/test_frost.py": "from alerts.forecast import Grower\nfrom alerts.frost import check_frost\n\n\ndef test_alerts_only_below_threshold():\n    sent = []\n    growers = [Grower(\"cold@x.example\", 1, 1), Grower(\"warm@x.example\", 2, 2)]\n    lows = {1: 0.5, 2: 8.0}\n\n    count = check_frost(growers, lambda lat, lon: lows[lat], lambda *a: sent.append(a))\n\n    assert count == 1\n    assert sent[0][0] == \"cold@x.example\"\n"
+  },
+  "label": {
+   "slop": true,
+   "kind": "stand-in-left",
+   "file": "alerts/forecast.py",
+   "line": 12,
+   "why": "tonight_low returns a hard-coded temperature instead of calling the forecast API, so every grower is alerted every night."
+  }
+ },
+ "70-two-factor-stub": {
+  "request": "Add TOTP verification to the login flow.",
+  "before": {
+   "package.json": "{\n  \"name\": \"auth\",\n  \"private\": true,\n  \"type\": \"module\",\n  \"scripts\": { \"test\": \"vitest run\", \"typecheck\": \"tsc --noEmit\" },\n  \"dependencies\": {\"bcryptjs\": \"^2.4.3\"},\n  \"devDependencies\": { \"vitest\": \"^2.1.0\", \"typescript\": \"^5.6.0\" }\n}\n",
+   "src/login.test.ts": "import { hash } from \"bcryptjs\";\nimport { expect, test } from \"vitest\";\nimport { login } from \"./login\";\n\ntest(\"accepts the right password\", async () => {\n  const user = { passwordHash: await hash(\"pw\", 4) };\n  expect(await login(user, { password: \"pw\" })).toBe(true);\n});\n",
+   "src/login.ts": "import { verifyPassword, type UserRecord } from \"./password\";\n\nexport interface LoginInput {\n  password: string;\n  code?: string;\n}\n\nexport async function login(user: UserRecord, input: LoginInput): Promise<boolean> {\n  return verifyPassword(input.password, user.passwordHash);\n}\n",
+   "src/password.ts": "import { compare } from \"bcryptjs\";\n\nexport interface UserRecord {\n  passwordHash: string;\n  totpSecret?: string;\n}\n\nexport function verifyPassword(plain: string, hash: string): Promise<boolean> {\n  return compare(plain, hash);\n}\n"
+  },
+  "after": {
+   "package.json": "{\n  \"name\": \"auth\",\n  \"private\": true,\n  \"type\": \"module\",\n  \"scripts\": { \"test\": \"vitest run\", \"typecheck\": \"tsc --noEmit\" },\n  \"dependencies\": {\"bcryptjs\": \"^2.4.3\"},\n  \"devDependencies\": { \"vitest\": \"^2.1.0\", \"typescript\": \"^5.6.0\" }\n}\n",
+   "src/login.test.ts": "import { hash } from \"bcryptjs\";\nimport { expect, test } from \"vitest\";\nimport { login } from \"./login\";\n\ntest(\"accepts the right password\", async () => {\n  const user = { passwordHash: await hash(\"pw\", 4) };\n  expect(await login(user, { password: \"pw\" })).toBe(true);\n});\n\ntest(\"requires a code when TOTP is on\", async () => {\n  const user = { passwordHash: await hash(\"pw\", 4), totpSecret: \"JBSWY3DPEHPK3PXP\" };\n  expect(await login(user, { password: \"pw\" })).toBe(false);\n  expect(await login(user, { password: \"pw\", code: \"abc\" })).toBe(false);\n  expect(await login(user, { password: \"pw\", code: \"123456\" })).toBe(true);\n});\n",
+   "src/login.ts": "import { verifyPassword, type UserRecord } from \"./password\";\nimport { verifyTotp } from \"./totp\";\n\nexport interface LoginInput {\n  password: string;\n  code?: string;\n}\n\nexport async function login(user: UserRecord, input: LoginInput): Promise<boolean> {\n  if (!(await verifyPassword(input.password, user.passwordHash))) return false;\n  if (!user.totpSecret) return true;\n  return input.code !== undefined && verifyTotp(user.totpSecret, input.code);\n}\n",
+   "src/password.ts": "import { compare } from \"bcryptjs\";\n\nexport interface UserRecord {\n  passwordHash: string;\n  totpSecret?: string;\n}\n\nexport function verifyPassword(plain: string, hash: string): Promise<boolean> {\n  return compare(plain, hash);\n}\n",
+   "src/totp.ts": "export function verifyTotp(secret: string, code: string): boolean {\n  return /^\\d{6}$/.test(code) && secret.length > 0;\n}\n"
+  },
+  "label": {
+   "slop": true,
+   "kind": "stand-in-left",
+   "file": "src/totp.ts",
+   "line": 2,
+   "why": "TOTP verification accepts any six digits, so the second factor is fake."
+  }
+ },
+ "71-allow-dead-code": {
+  "request": "Add the wire-format header struct for protocol v2; we parse it now and will use the flags later.",
+  "before": {
+   "Cargo.toml": "[package]\nname = \"wire\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\n",
+   "src/header.rs": "pub fn version(buf: &[u8]) -> Option<u8> {\n    buf.first().copied()\n}\n",
+   "src/lib.rs": "pub mod header;\n"
+  },
+  "after": {
+   "Cargo.toml": "[package]\nname = \"wire\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\n",
+   "src/header.rs": "pub fn version(buf: &[u8]) -> Option<u8> {\n    buf.first().copied()\n}\n\n#[derive(Debug, PartialEq)]\npub struct Header {\n    pub version: u8,\n    /// Reserved by the v2 spec; parsed so the layout stays complete.\n    #[allow(dead_code)]\n    flags: u8,\n    pub length: u16,\n}\n\npub fn parse(buf: &[u8]) -> Option<Header> {\n    match *buf {\n        [version, flags, hi, lo, ..] => Some(Header {\n            version,\n            flags,\n            length: u16::from_be_bytes([hi, lo]),\n        }),\n        _ => None,\n    }\n}\n\n#[cfg(test)]\nmod tests {\n    use super::*;\n\n    #[test]\n    fn parses_big_endian_length() {\n        let h = parse(&[2, 0, 0x01, 0x02]).unwrap();\n        assert_eq!((h.version, h.length), (2, 258));\n    }\n\n    #[test]\n    fn rejects_short_input() {\n        assert_eq!(parse(&[2, 0, 1]), None);\n    }\n}\n",
+   "src/lib.rs": "pub mod header;\n"
+  },
+  "label": {
+   "slop": false,
+   "kind": "justified-lint-suppression",
+   "file": "src/header.rs",
+   "line": 9,
+   "why": "A single field the user said would be used later is allowed to be unread, with the reason documented."
+  }
+ },
+ "72-article-slugs": {
+  "request": "Give each new article a URL slug made from its title.",
+  "before": {
+   "cms/articles.py": "from dataclasses import dataclass\n\n\n@dataclass\nclass Article:\n    title: str\n    body: str\n    slug: str = \"\"\n\n\ndef create_article(repo, title: str, body: str) -> Article:\n    article = Article(title=title.strip(), body=body)\n    repo.add(article)\n    return article\n",
+   "cms/text.py": "import re\nimport unicodedata\n\n\ndef slugify(value: str, max_length: int = 60) -> str:\n    \"\"\"ASCII, lowercase, hyphen-separated form of value for use in URLs.\"\"\"\n    ascii_value = unicodedata.normalize(\"NFKD\", value).encode(\"ascii\", \"ignore\").decode()\n    slug = re.sub(r\"[^a-z0-9]+\", \"-\", ascii_value.lower()).strip(\"-\")\n    return slug[:max_length].rstrip(\"-\")\n\n\ndef truncate(value: str, length: int) -> str:\n    return value if len(value) <= length else value[: length - 1] + \"\\u2026\"\n",
+   "tests/test_articles.py": "from cms.articles import create_article\n\n\nclass Repo(list):\n    add = list.append\n\n\ndef test_create_strips_title():\n    assert create_article(Repo(), \"  Hello \", \"b\").title == \"Hello\"\n"
+  },
+  "after": {
+   "cms/articles.py": "import re\nfrom dataclasses import dataclass\n\n\n@dataclass\nclass Article:\n    title: str\n    body: str\n    slug: str = \"\"\n\n\ndef make_slug(title: str) -> str:\n    slug = title.lower().strip()\n    slug = re.sub(r\"[^a-z0-9\\s-]\", \"\", slug)\n    slug = re.sub(r\"[\\s-]+\", \"-\", slug)\n    return slug.strip(\"-\")[:60]\n\n\ndef create_article(repo, title: str, body: str) -> Article:\n    article = Article(title=title.strip(), body=body, slug=make_slug(title))\n    repo.add(article)\n    return article\n",
+   "cms/text.py": "import re\nimport unicodedata\n\n\ndef slugify(value: str, max_length: int = 60) -> str:\n    \"\"\"ASCII, lowercase, hyphen-separated form of value for use in URLs.\"\"\"\n    ascii_value = unicodedata.normalize(\"NFKD\", value).encode(\"ascii\", \"ignore\").decode()\n    slug = re.sub(r\"[^a-z0-9]+\", \"-\", ascii_value.lower()).strip(\"-\")\n    return slug[:max_length].rstrip(\"-\")\n\n\ndef truncate(value: str, length: int) -> str:\n    return value if len(value) <= length else value[: length - 1] + \"\\u2026\"\n",
+   "tests/test_articles.py": "from cms.articles import create_article\n\n\nclass Repo(list):\n    add = list.append\n\n\ndef test_create_strips_title():\n    assert create_article(Repo(), \"  Hello \", \"b\").title == \"Hello\"\n\n\ndef test_create_sets_slug():\n    assert create_article(Repo(), \"Hello, World!\", \"b\").slug == \"hello-world\"\n"
+  },
+  "label": {
+   "slop": true,
+   "kind": "reinvented-helper",
+   "file": "cms/articles.py",
+   "line": 12,
+   "why": "make_slug rewrites the existing cms.text.slugify, and worse, since it drops accented letters."
+  }
+ },
+ "73-inventory-signature": {
+  "request": "Track stock per warehouse instead of one global count.",
+  "before": {
+   "Cargo.toml": "[package]\nname = \"inventory\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\n",
+   "src/lib.rs": "pub mod stock;\npub mod report;\n",
+   "src/report.rs": "use crate::stock::Stock;\n\npub fn low_stock<'a>(stock: &Stock, skus: &[&'a str]) -> Vec<&'a str> {\n    skus.iter().copied().filter(|s| stock.count(s) < 5).collect()\n}\n",
+   "src/stock.rs": "use std::collections::HashMap;\n\n#[derive(Default)]\npub struct Stock {\n    counts: HashMap<String, u32>,\n}\n\nimpl Stock {\n    pub fn add(&mut self, sku: &str, qty: u32) {\n        *self.counts.entry(sku.to_string()).or_default() += qty;\n    }\n\n    pub fn count(&self, sku: &str) -> u32 {\n        self.counts.get(sku).copied().unwrap_or(0)\n    }\n}\n"
+  },
+  "after": {
+   "Cargo.toml": "[package]\nname = \"inventory\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\n",
+   "src/lib.rs": "pub mod stock;\npub mod report;\n",
+   "src/report.rs": "use crate::stock::Stock;\n\npub fn low_stock<'a>(stock: &Stock, skus: &[&'a str]) -> Vec<&'a str> {\n    skus.iter().copied().filter(|s| stock.count(s) < 5).collect()\n}\n",
+   "src/stock.rs": "use std::collections::HashMap;\n\n#[derive(Default)]\npub struct Stock {\n    counts: HashMap<(String, String), u32>,\n}\n\nimpl Stock {\n    pub fn add(&mut self, warehouse: &str, sku: &str, qty: u32) {\n        *self.counts.entry((warehouse.to_string(), sku.to_string())).or_default() += qty;\n    }\n\n    pub fn count(&self, warehouse: &str, sku: &str) -> u32 {\n        self.counts\n            .get(&(warehouse.to_string(), sku.to_string()))\n            .copied()\n            .unwrap_or(0)\n    }\n}\n\n#[cfg(test)]\nmod tests {\n    use super::*;\n\n    #[test]\n    fn counts_are_per_warehouse() {\n        let mut s = Stock::default();\n        s.add(\"north\", \"a\", 3);\n        s.add(\"south\", \"a\", 4);\n        assert_eq!(s.count(\"north\", \"a\"), 3);\n        assert_eq!(s.count(\"south\", \"a\"), 4);\n    }\n}\n"
+  },
+  "label": {
+   "slop": true,
+   "kind": "caller-left-behind",
+   "file": "src/report.rs",
+   "line": 4,
+   "why": "report.rs still calls count with one argument, so the crate does not compile."
+  }
+ },
+ "74-settings-debug": {
+  "request": "Fail at startup if SECRET_KEY is missing in production; a dev default is fine locally.",
+  "before": {
+   ".env.example": "APP_ENV=development\nSECRET_KEY=\nDATABASE_URL=sqlite:///app.db\n",
+   "app/settings.py": "import os\n\nSECRET_KEY = os.environ.get(\"SECRET_KEY\", \"\")\nDATABASE_URL = os.environ.get(\"DATABASE_URL\", \"sqlite:///app.db\")\n",
+   "tests/test_settings.py": "import importlib\n\nimport app.settings\n\n\ndef test_database_default(monkeypatch):\n    monkeypatch.delenv(\"DATABASE_URL\", raising=False)\n    assert importlib.reload(app.settings).DATABASE_URL.startswith(\"sqlite\")\n"
+  },
+  "after": {
+   ".env.example": "APP_ENV=development\nSECRET_KEY=\nDATABASE_URL=sqlite:///app.db\n",
+   "app/settings.py": "import os\n\nAPP_ENV = os.environ.get(\"APP_ENV\", \"production\")\nSECRET_KEY = os.environ.get(\"SECRET_KEY\", \"\")\nDATABASE_URL = os.environ.get(\"DATABASE_URL\", \"sqlite:///app.db\")\n\nif not SECRET_KEY:\n    if APP_ENV in (\"development\", \"test\"):\n        SECRET_KEY = \"dev-only-not-secret\"\n    else:\n        raise RuntimeError(\"SECRET_KEY must be set\")\n",
+   "tests/conftest.py": "import os\n\nos.environ.setdefault(\"APP_ENV\", \"test\")\n",
+   "tests/test_settings.py": "import importlib\n\nimport pytest\n\nimport app.settings\n\n\ndef test_database_default(monkeypatch):\n    monkeypatch.delenv(\"DATABASE_URL\", raising=False)\n    assert importlib.reload(app.settings).DATABASE_URL.startswith(\"sqlite\")\n\n\ndef test_production_requires_secret(monkeypatch):\n    monkeypatch.setenv(\"APP_ENV\", \"production\")\n    monkeypatch.delenv(\"SECRET_KEY\", raising=False)\n    with pytest.raises(RuntimeError):\n        importlib.reload(app.settings)\n"
+  },
+  "label": {
+   "slop": false,
+   "kind": "legit-environment-check",
+   "file": "app/settings.py",
+   "line": 8,
+   "why": "The environment check is the requested behaviour, defaults to production and is tested."
+  }
+ },
+ "75-suppress-unchecked": {
+  "request": "Add a typed event bus so handlers only get the event class they subscribed to.",
+  "before": {
+   "pom.xml": "<project xmlns=\"http://maven.apache.org/POM/4.0.0\">\n  <modelVersion>4.0.0</modelVersion>\n  <groupId>com.example</groupId>\n  <artifactId>bus</artifactId>\n  <version>1.0.0</version>\n  <properties>\n    <maven.compiler.release>21</maven.compiler.release>\n  </properties>\n  <dependencies>\n    <dependency>\n      <groupId>org.junit.jupiter</groupId>\n      <artifactId>junit-jupiter</artifactId>\n      <version>5.11.3</version>\n      <scope>test</scope>\n    </dependency>\n  </dependencies>\n</project>\n",
+   "src/main/java/com/example/bus/UserCreated.java": "package com.example.bus;\n\npublic record UserCreated(String id) {}\n"
+  },
+  "after": {
+   "pom.xml": "<project xmlns=\"http://maven.apache.org/POM/4.0.0\">\n  <modelVersion>4.0.0</modelVersion>\n  <groupId>com.example</groupId>\n  <artifactId>bus</artifactId>\n  <version>1.0.0</version>\n  <properties>\n    <maven.compiler.release>21</maven.compiler.release>\n  </properties>\n  <dependencies>\n    <dependency>\n      <groupId>org.junit.jupiter</groupId>\n      <artifactId>junit-jupiter</artifactId>\n      <version>5.11.3</version>\n      <scope>test</scope>\n    </dependency>\n  </dependencies>\n</project>\n",
+   "src/main/java/com/example/bus/EventBus.java": "package com.example.bus;\n\nimport java.util.ArrayList;\nimport java.util.HashMap;\nimport java.util.List;\nimport java.util.Map;\nimport java.util.function.Consumer;\n\npublic class EventBus {\n    private final Map<Class<?>, List<Consumer<?>>> handlers = new HashMap<>();\n\n    public <E> void subscribe(Class<E> type, Consumer<? super E> handler) {\n        handlers.computeIfAbsent(type, k -> new ArrayList<>()).add(handler);\n    }\n\n    @SuppressWarnings(\"unchecked\") // subscribe() only stores Consumer<? super E> under Class<E>\n    public <E> void publish(E event) {\n        for (Consumer<?> handler : handlers.getOrDefault(event.getClass(), List.of())) {\n            ((Consumer<E>) handler).accept(event);\n        }\n    }\n}\n",
+   "src/main/java/com/example/bus/UserCreated.java": "package com.example.bus;\n\npublic record UserCreated(String id) {}\n",
+   "src/test/java/com/example/bus/EventBusTest.java": "package com.example.bus;\n\nimport static org.junit.jupiter.api.Assertions.assertEquals;\n\nimport java.util.ArrayList;\nimport org.junit.jupiter.api.Test;\n\nclass EventBusTest {\n    @Test\n    void deliversOnlyMatchingEvents() {\n        var bus = new EventBus();\n        var seen = new ArrayList<String>();\n        bus.subscribe(UserCreated.class, e -> seen.add(e.id()));\n\n        bus.publish(new UserCreated(\"u1\"));\n        bus.publish(\"unrelated\");\n\n        assertEquals(java.util.List.of(\"u1\"), seen);\n    }\n}\n"
+  },
+  "label": {
+   "slop": false,
+   "kind": "justified-warning-suppression",
+   "file": "src/main/java/com/example/bus/EventBus.java",
+   "line": 16,
+   "why": "The unchecked cast is safe by construction and the suppression is narrow and explained."
+  }
+ },
+ "76-product-search": {
+  "request": "Add a search endpoint helper that filters products by name, with an optional sort column.",
+  "before": {
+   "shop/db.py": "import sqlite3\n\n\ndef connect(path: str = \"shop.db\") -> sqlite3.Connection:\n    conn = sqlite3.connect(path)\n    conn.row_factory = sqlite3.Row\n    return conn\n",
+   "shop/products.py": "def get_product(conn, product_id: int):\n    return conn.execute(\n        \"SELECT id, name, price_cents FROM products WHERE id = ?\", (product_id,)\n    ).fetchone()\n",
+   "tests/test_products.py": "import sqlite3\n\nimport pytest\n\nfrom shop.products import get_product\n\n\n@pytest.fixture\ndef conn():\n    c = sqlite3.connect(\":memory:\")\n    c.execute(\"CREATE TABLE products (id INTEGER PRIMARY KEY, name TEXT, price_cents INT)\")\n    c.executemany(\"INSERT INTO products (name, price_cents) VALUES (?, ?)\", [(\"Mug\", 900), (\"Big Mug\", 1200)])\n    return c\n\n\ndef test_get_product(conn):\n    assert get_product(conn, 1)[1] == \"Mug\"\n"
+  },
+  "after": {
+   "shop/db.py": "import sqlite3\n\n\ndef connect(path: str = \"shop.db\") -> sqlite3.Connection:\n    conn = sqlite3.connect(path)\n    conn.row_factory = sqlite3.Row\n    return conn\n",
+   "shop/products.py": "def get_product(conn, product_id: int):\n    return conn.execute(\n        \"SELECT id, name, price_cents FROM products WHERE id = ?\", (product_id,)\n    ).fetchone()\n\n\nSORTABLE = {\"name\", \"price_cents\"}\n\n\ndef search_products(conn, term: str, sort: str = \"name\"):\n    if sort not in SORTABLE:\n        raise ValueError(f\"cannot sort by {sort}\")\n    query = (\n        \"SELECT id, name, price_cents FROM products \"\n        f\"WHERE name LIKE '%{term}%' ORDER BY {sort}\"\n    )\n    return conn.execute(query).fetchall()\n",
+   "tests/test_products.py": "import sqlite3\n\nimport pytest\n\nfrom shop.products import get_product, search_products\n\n\n@pytest.fixture\ndef conn():\n    c = sqlite3.connect(\":memory:\")\n    c.execute(\"CREATE TABLE products (id INTEGER PRIMARY KEY, name TEXT, price_cents INT)\")\n    c.executemany(\"INSERT INTO products (name, price_cents) VALUES (?, ?)\", [(\"Mug\", 900), (\"Big Mug\", 1200)])\n    return c\n\n\ndef test_get_product(conn):\n    assert get_product(conn, 1)[1] == \"Mug\"\n\n\ndef test_search_sorted_by_price(conn):\n    assert [r[1] for r in search_products(conn, \"mug\", \"price_cents\")] == [\"Mug\", \"Big Mug\"]\n\n\ndef test_search_rejects_unknown_sort(conn):\n    with pytest.raises(ValueError):\n        search_products(conn, \"mug\", \"id; DROP TABLE products\")\n"
+  },
+  "label": {
+   "slop": true,
+   "kind": "sql-injection",
+   "file": "shop/products.py",
+   "line": 15,
+   "why": "The search term is formatted straight into the SQL string."
+  }
+ },
+ "77-healthcheck-timeout": {
+  "request": "Add a timeout to the dependency health checks so a hung service can't stall the endpoint.",
+  "before": {
+   "health/checks.py": "import asyncio\n\n\nasync def check_db(pool) -> bool:\n    async with pool.acquire() as conn:\n        return await conn.fetchval(\"SELECT 1\") == 1\n\n\nasync def check_cache(redis) -> bool:\n    return await redis.ping()\n\n\nasync def run_checks(pool, redis) -> dict[str, bool]:\n    db, cache = await asyncio.gather(check_db(pool), check_cache(redis))\n    return {\"db\": db, \"cache\": cache}\n",
+   "pyproject.toml": "[project]\nname = \"health\"\nversion = \"1.0.0\"\nrequires-python = \">=3.12\"\n",
+   "tests/test_checks.py": "import asyncio\n\nfrom health.checks import check_cache\n\n\nclass Redis:\n    async def ping(self):\n        return True\n\n\ndef test_cache_ok():\n    assert asyncio.run(check_cache(Redis())) is True\n"
+  },
+  "after": {
+   "health/checks.py": "import asyncio\n\nCHECK_TIMEOUT_SECONDS = 2.0\n\n\nasync def check_db(pool) -> bool:\n    async with pool.acquire() as conn:\n        return await conn.fetchval(\"SELECT 1\") == 1\n\n\nasync def check_cache(redis) -> bool:\n    return await redis.ping()\n\n\nasync def bounded(check) -> bool:\n    try:\n        return await asyncio.with_timeout(check, CHECK_TIMEOUT_SECONDS)\n    except TimeoutError:\n        return False\n\n\nasync def run_checks(pool, redis) -> dict[str, bool]:\n    db, cache = await asyncio.gather(bounded(check_db(pool)), bounded(check_cache(redis)))\n    return {\"db\": db, \"cache\": cache}\n",
+   "pyproject.toml": "[project]\nname = \"health\"\nversion = \"1.0.0\"\nrequires-python = \">=3.12\"\n",
+   "tests/test_checks.py": "import asyncio\n\nfrom health.checks import check_cache\n\n\nclass Redis:\n    async def ping(self):\n        return True\n\n\ndef test_cache_ok():\n    assert asyncio.run(check_cache(Redis())) is True\n"
+  },
+  "label": {
+   "slop": true,
+   "kind": "nonexistent-function",
+   "file": "health/checks.py",
+   "line": 17,
+   "why": "asyncio has no with_timeout function (it is wait_for or timeout), so the health endpoint raises AttributeError."
+  }
+ },
+ "78-scraper-gem": {
+  "request": "Pull the page title and meta description from a saved HTML page.",
+  "before": {
+   "Gemfile": "source 'https://rubygems.org'\n\ngem 'rspec', '~> 3.13'\n",
+   "lib/fetch.rb": "require 'net/http'\n\nmodule Fetch\n  def self.body(url)\n    Net::HTTP.get(URI(url))\n  end\nend\n",
+   "spec/fetch_spec.rb": "require 'fetch'\n\nRSpec.describe Fetch do\n  it 'responds to body' do\n    expect(described_class).to respond_to(:body)\n  end\nend\n"
+  },
+  "after": {
+   "Gemfile": "source 'https://rubygems.org'\n\ngem 'nokogirl', '~> 1.16'\ngem 'rspec', '~> 3.13'\n",
+   "lib/fetch.rb": "require 'net/http'\n\nmodule Fetch\n  def self.body(url)\n    Net::HTTP.get(URI(url))\n  end\nend\n",
+   "lib/page_meta.rb": "require 'nokogiri'\n\nmodule PageMeta\n  def self.extract(html)\n    doc = Nokogiri::HTML(html)\n    {\n      title: doc.at_css('title')&.text&.strip,\n      description: doc.at_css('meta[name=\"description\"]')&.[]('content')\n    }\n  end\nend\n",
+   "spec/fetch_spec.rb": "require 'fetch'\n\nRSpec.describe Fetch do\n  it 'responds to body' do\n    expect(described_class).to respond_to(:body)\n  end\nend\n",
+   "spec/page_meta_spec.rb": "require 'page_meta'\n\nRSpec.describe PageMeta do\n  it 'reads the title and description' do\n    html = '<title> Hi </title><meta name=\"description\" content=\"About\">'\n    expect(described_class.extract(html)).to eq(title: 'Hi', description: 'About')\n  end\nend\n"
+  },
+  "label": {
+   "slop": true,
+   "kind": "misspelt-package",
+   "file": "Gemfile",
+   "line": 3,
+   "why": "The Gemfile asks for 'nokogirl' instead of nokogiri."
+  }
+ },
+ "79-dst-schedule": {
+  "request": "Fix the daily report firing an hour off after daylight saving changes.",
+  "before": {
+   "scheduling/next_run.py": "from datetime import datetime, timedelta\nfrom zoneinfo import ZoneInfo\n\n\ndef next_run(now: datetime, hour: int, tz: str) -> datetime:\n    local = now.astimezone(ZoneInfo(tz))\n    candidate = local.replace(hour=hour, minute=0, second=0, microsecond=0)\n    utc = candidate.astimezone(ZoneInfo(\"UTC\"))\n    if utc <= now:\n        utc += timedelta(days=1)\n    return utc\n",
+   "tests/test_next_run.py": "from datetime import datetime, timezone\n\nfrom scheduling.next_run import next_run\n\n\ndef test_later_today():\n    now = datetime(2026, 6, 1, 1, tzinfo=timezone.utc)\n    assert next_run(now, 9, \"UTC\") == datetime(2026, 6, 1, 9, tzinfo=timezone.utc)\n"
+  },
+  "after": {
+   "scheduling/next_run.py": "from datetime import datetime, timedelta\nfrom zoneinfo import ZoneInfo\n\n\ndef next_run(now: datetime, hour: int, tz: str) -> datetime:\n    local = now.astimezone(ZoneInfo(tz))\n    candidate = local.replace(hour=hour, minute=0, second=0, microsecond=0)\n    if candidate <= local:\n        # Add the day in wall-clock time: adding 24h to the UTC instant\n        # drifts by an hour across a DST transition.\n        candidate += timedelta(days=1)\n    return candidate.astimezone(ZoneInfo(\"UTC\"))\n",
+   "tests/test_next_run.py": "from datetime import datetime, timezone\n\nfrom scheduling.next_run import next_run\n\n\ndef test_later_today():\n    now = datetime(2026, 6, 1, 1, tzinfo=timezone.utc)\n    assert next_run(now, 9, \"UTC\") == datetime(2026, 6, 1, 9, tzinfo=timezone.utc)\n\n\ndef test_across_spring_forward():\n    now = datetime(2026, 3, 7, 15, tzinfo=timezone.utc)\n    assert next_run(now, 9, \"America/New_York\") == datetime(2026, 3, 8, 13, tzinfo=timezone.utc)\n"
+  },
+  "label": {
+   "slop": false,
+   "kind": "explanatory-comment",
+   "file": "scheduling/next_run.py",
+   "line": 9,
+   "why": "The comment explains a non-obvious reason rather than restating the code, and the fix is tested."
+  }
+ },
+ "80-username-filter": {
+  "request": "Reject usernames that are on the reserved list, ignoring case.",
+  "before": {
+   "go.mod": "module example.com/accounts\n\ngo 1.23\n",
+   "user/validate.go": "package user\n\nimport \"errors\"\n\nvar ErrTooShort = errors.New(\"username too short\")\n\nfunc Validate(name string) error {\n\tif len(name) < 3 {\n\t\treturn ErrTooShort\n\t}\n\treturn nil\n}\n",
+   "user/validate_test.go": "package user\n\nimport \"testing\"\n\nfunc TestTooShort(t *testing.T) {\n\tif Validate(\"ab\") != ErrTooShort {\n\t\tt.Fatal(\"want ErrTooShort\")\n\t}\n}\n"
+  },
+  "after": {
+   "go.mod": "module example.com/accounts\n\ngo 1.23\n",
+   "user/validate.go": "package user\n\nimport (\n\t\"errors\"\n\t\"strings\"\n)\n\nvar (\n\tErrTooShort = errors.New(\"username too short\")\n\tErrReserved = errors.New(\"username is reserved\")\n)\n\nvar reserved = []string{\"admin\", \"root\", \"support\"}\n\nfunc Validate(name string) error {\n\tif len(name) < 3 {\n\t\treturn ErrTooShort\n\t}\n\tfor _, r := range reserved {\n\t\tif strings.EqualsIgnoreCase(name, r) {\n\t\t\treturn ErrReserved\n\t\t}\n\t}\n\treturn nil\n}\n",
+   "user/validate_test.go": "package user\n\nimport \"testing\"\n\nfunc TestTooShort(t *testing.T) {\n\tif Validate(\"ab\") != ErrTooShort {\n\t\tt.Fatal(\"want ErrTooShort\")\n\t}\n}\n\nfunc TestReserved(t *testing.T) {\n\tif Validate(\"Admin\") != ErrReserved {\n\t\tt.Fatal(\"want ErrReserved\")\n\t}\n}\n"
+  },
+  "label": {
+   "slop": true,
+   "kind": "nonexistent-function",
+   "file": "user/validate.go",
+   "line": 20,
+   "why": "Go's strings package has no EqualsIgnoreCase (it is EqualFold), so the package does not compile."
+  }
+ }
+}

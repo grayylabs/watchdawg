@@ -20,7 +20,10 @@ We looked at these in December 2026. If something here is out of date, please te
 
 - [ponytail](https://github.com/DietrichGebert/ponytail): the best known one. A prompt that makes the agent look for what exists already and write the least that works. An [independent benchmark](https://github.com/Deepusleepy/ponytail-benchmark) found 44% less code with the same tests passing, and weaker handling of edge cases that nobody had mentioned. That's why Watchdawg's rules name the edges, and why it doesn't leave it at a prompt. The two overlap, so use one of them.
 - [andrej-karpathy-skills](https://github.com/multica-ai/andrej-karpathy-skills): four rules in one file. Think first, keep it simple, touch only what you must, define when it's done.
-- [Canny](https://github.com/qkal/Canny): the closest to `watch`. It keeps a ledger of what the agent ran and doesn't let it finish on a claim. It looks at what was run, Watchdawg also at what was written.
+- [Skylos](https://github.com/duriantaco/skylos): the closest to `watch`. It looks at edits too, blocks `--no-verify`, looks packages up before they're installed, and has a check for "done". It goes deeper into unused code and security than Watchdawg, and it looks things up online, which Watchdawg never does.
+- [aislop](https://github.com/scanaislop/aislop): more than 50 rules in 12 languages, a score, and a check for your pipeline. Take it if you want a number for a whole codebase.
+- [mattpocock/skills](https://github.com/mattpocock/skills), [addyosmani/agent-skills](https://github.com/addyosmani/agent-skills) and [affaan-m/ECC](https://github.com/affaan-m/ECC): collections of good instructions, for planning, testing, debugging and more. No program checks whether the agent keeps to them. They go well with Watchdawg.
+- [Canny](https://github.com/qkal/Canny): close to `watch` as well. It keeps a ledger of what the agent ran and doesn't let it finish on a claim. It looks at what was run, Watchdawg also at what was written.
 - [tdd-guard](https://github.com/nizos/tdd-guard) and its successor [Probity](https://github.com/nizos/probity): block an edit that comes without a failing test. Take it if you want test-first, every time.
 - [Deslop](https://github.com/Nimblesite/Deslop): finds copies by their syntax, also live in the editor, and an agent can ask it before it writes.
 - [guard-skills](https://github.com/amElnagdy/guard-skills): checklists for code, tests and documents, to run on a change when it's finished.
@@ -52,6 +55,8 @@ We looked at these in December 2026. If something here is out of date, please te
 - Running the old version twice before comparing, so that chance isn't taken for a difference: [perspica](https://github.com/sshah03/perspica).
 - Facts may stop you, opinions only advise, and "done" needs a run after the last change: [Canny](https://github.com/qkal/Canny).
 - Rules at the start of every session, and again for each helper: [ponytail](https://github.com/DietrichGebert/ponytail).
+- Stop after three failed attempts and doubt the approach: [superpowers](https://github.com/obra/superpowers). Tests that only meet their own mock are on its list too.
+- A question before `--no-verify`, and before a package whose name is almost a known one: [Skylos](https://github.com/duriantaco/skylos).
 - Asking of a check whether it can ever say no: [zanadir](https://github.com/MustacheCase/zanadir). Asking after a fault which check should have caught it: [procoder](https://github.com/azrtydxb/procoder).
 - The list "looks wrong and is right" in the report of a clean-up: [tech-debt-skill](https://github.com/ksimback/tech-debt-skill).
 - A second reader from another maker: [codex-plugin-cc](https://github.com/openai/codex-plugin-cc) and [claude-review-loop](https://github.com/hamelsmu/claude-review-loop).

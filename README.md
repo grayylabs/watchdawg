@@ -179,14 +179,17 @@ Cleaning up is the expensive way. In Claude Code, Watchdawg also stays beside yo
 | After each edit | A program looks at the new lines and says what it sees, while the agent still has the code in mind |
 | "Done" | It looks at the whole change, also at what a command wrote. If something is there, the agent is held up **once** |
 | After that | If the agent leaves a fault as it is, you hear about it |
+| Before a command that can't be taken back | You're asked, for instance before `git reset --hard` throws away work of yours that was never committed |
+| The third failed attempt | The agent is told to stop guessing and to look for the cause |
 
 This is what the agent reads after an edit:
 
 > - shop/export.py:19 every error is caught here, and nobody hears of it. Handle it, let it go up, or write beside it why nobody has to know.
 > - shop/export.py:7 there is a `format_price` already, at shop/money.py:4. If it does the same, use that one.
 
-It also finds stand-ins, tests that check nothing, tests that were made to fit, callers that were left behind,
-packages nobody asked for, and "all tests pass" when nobody ran them. Only new lines count, and no edit is ever
+It also finds stand-ins and made-up answers, functions that don't exist, callers that were left behind, tests that
+can't fail, linter and pipeline settings that were quietly loosened, code that acts differently under test, packages
+nobody asked for, and "all tests pass" when nobody ran them. Only new lines count, and no edit is ever
 blocked. The program uses no AI, runs none of your code, and leaves nothing in your project.
 
 You can add rules of your own in `.watchdawg/RULES.md`, and each new line is held against them:
@@ -194,6 +197,12 @@ You can add rules of your own in `.watchdawg/RULES.md`, and each new line is hel
 ```
 - never `console\.log` in `src/**`: use the logger
 ```
+
+On changes it had never seen, it found 10 of 20 faults and was wrong about 2 of 20 good changes. So it's a first net
+and no replacement for a review.
+
+It can also look at your [pull requests](docs/WATCH.md#pull-requests), and there are hooks for
+[Codex and Cursor](docs/WATCH.md#codex-and-cursor), which nobody has tried there yet.
 
 What it can see, what it can't, and how to turn it off: **[Watching](docs/WATCH.md)**.
 
@@ -245,8 +254,8 @@ Not by Watchdawg. Your agent sends what it reads to its model, as it always does
 <summary><strong>Where has it been tried?</strong></summary>
 <br>
 
-In Claude Code on a Mac, and its tests also pass on Linux and Windows. The watching works in Claude Code only:
-other agents get its rules and can run `watchdawg watch` themselves. It only needs Python and git, so
+In Claude Code on a Mac, and its tests also pass on Linux and Windows. The watching was tried in Claude Code only.
+The hooks for Codex and Cursor follow their documentation, and other agents can run `watchdawg watch` themselves. It only needs Python and git, so
 Codex should work too. On Windows, use [Git for Windows](https://gitforwindows.org): your commands run
 in the bash that comes with it. If something doesn't work, please
 [open an issue](https://github.com/grayylabs/watchdawg/issues).

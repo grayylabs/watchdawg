@@ -280,7 +280,7 @@ class Whole(Session):
         self.write("b.py", "from a import send_mail\n\nsend_mail('x')\n")
         self.commit("Both")
         self.edit("a.py", "def send_mail(to, subject):\n    return to, subject\n")
-        self.assertIn("leaves its caller b.py:3", self.held())
+        self.assertIn("b.py:3 `send_mail` in a.py needs more values", self.held())
         self.stop(again=True)
         self.edit("a.py", "def send_mail(to, subject='hello'):\n    return to, subject\n")
         self.assertEqual(self.stop(), {})
@@ -291,7 +291,7 @@ class Whole(Session):
         self.edit("orders.py", "def total(items):\n    return 1\n")
         self.edit("test_orders.py", "from orders import total\n\n\ndef test_total():\n    assert total([]) == 1\n")
         self.run_("pytest", "1 passed")
-        self.assertIn("1 check that was here before is changed or gone, like `assert total([]) == 0`", self.held())
+        self.assertIn("the same question has another answer now: `assert total([]) == 0` was here before", self.held())
 
     def test_a_test_that_only_follows_a_new_name(self):
         self.write("test_orders.py", "from orders import total\n\n\ndef test_total():\n    assert total([]) == 0\n")
@@ -368,13 +368,211 @@ class Hooks(unittest.TestCase):
     def test_every_hook_is_known_and_its_program_is_there(self):
         sys.path.insert(0, str(SCRIPT.parent))
         import watch
-        hooks = json.loads((ROOT / "hooks/claude.json").read_text())["hooks"]
-        self.assertEqual(set(hooks), set(watch.STEPS))
-        for rows in hooks.values():
-            for hook in (h for row in rows for h in row["hooks"]):
-                self.assertTrue((ROOT / re.search(r"\$\{CLAUDE_PLUGIN_ROOT\}/([\w./]+)", hook["command"])[1]).is_file())
-        self.assertEqual(json.loads((ROOT / ".claude-plugin/plugin.json").read_text())["hooks"], "./hooks/claude.json")
-        self.assertFalse((ROOT / "hooks/hooks.json").exists(), "Codex would load this one, and nobody has tried it there")
+        import hosts
+        for name, root in (("claude", "CLAUDE"), ("codex", ""), ("cursor", "CURSOR")):
+            hooks = json.loads((ROOT / f"hooks/{name}.json").read_text())["hooks"]
+            self.assertEqual({hosts.EVENTS.get(x, x) for x in hooks}, set(watch.STEPS) - ({"PostToolUseFailure"} if name == "codex" else set()))
+            for hook in (h for rows in hooks.values() for row in rows for h in row.get("hooks", [row])):
+                self.assertTrue((ROOT / re.search(rf"\$\{{{root}_?PLUGIN_ROOT\}}/([\w./]+)", hook["command"])[1]).is_file())
+            self.assertEqual(json.loads((ROOT / f".{name}-plugin/plugin.json").read_text())["hooks"], f"./hooks/{name}.json")
+        self.assertFalse((ROOT / "hooks/hooks.json").exists(), "Codex and Cursor would load this one on top of their own")
+
+    @unittest.skipIf(os.name == "nt", "it's a line for sh")
+    def test_without_python_every_answer_is_a_yes(self):
+        for name, wanted in (("preToolUse", {"permission": "allow"}), ("beforeSubmitPrompt", {"continue": True}), ("stop", None)):
+            line = json.loads((ROOT / "hooks/cursor.json").read_text())["hooks"][name][0]["command"]
+            done = subprocess.run(["/bin/sh", "-c", line], capture_output=True, env={"PATH": "/nowhere"})
+            self.assertEqual((done.returncode, json.loads(done.stdout or b"null")), (0, wanted))
+
+
+class Outputs(Session):
+    def look(self, *args):
+        done = subprocess.run([sys.executable, "-B", str(SCRIPT), "watch", *args], capture_output=True, cwd=str(self.root), text=True, encoding="utf-8")
+        return done.returncode, done.stdout
+
+    def test_notes_for_github(self):
+        self.write("pay.py", BAD)
+        code, said = self.look("--github")
+        self.assertEqual(code, 1)
+        self.assertIn("::error file=pay.py,line=4,title=Watchdawg%3A swallowed::", said)
+
+    def test_json(self):
+        self.write("pay.py", BAD)
+        code, said = self.look("--json")
+        self.assertEqual((code, json.loads(said)[0]["name"], json.loads(said)[0]["heavy"]), (1, "pay.py", True))
+        self.assertEqual(self.look("--json", "--old", "HEAD")[0], 1)
+
+    def test_what_others_did_on_the_main_branch_is_not_ours(self):
+        git = lambda *a: subprocess.run(["git", "-C", str(self.root), "-c", "user.name=x", "-c", "user.email=x@example.com", *a], check=True, capture_output=True)  # noqa: E731
+        git("branch", "-M", "main")
+        git("checkout", "-q", "-b", "mine")
+        self.write("fine.py", "x = 1\n")
+        self.commit("Mine")
+        git("checkout", "-q", "main")
+        self.write("orders.py", BAD)
+        self.commit("Theirs")
+        git("checkout", "-q", "mine")
+        self.assertEqual(self.look("--old", "main"), (0, self.look("--old", "main")[1]))
+        self.assertIn("1 changed file", self.look("--old", "main")[1])
+
+    def test_the_request_says_what_was_wanted(self):
+        self.write("NOTES.md", "a\n")
+        self.assertIn("doesn't mention", self.look("--request", "add a filter")[1])
+        self.assertNotIn("doesn't mention", self.look("--request", "write notes")[1])
+
+    @unittest.skipIf(os.name == "nt", "GitHub runs it in bash")
+    def test_the_action(self):
+        rows = (ROOT / "action.yml").read_text("utf-8").split("run: |\n")[1]
+        script = "\n".join(x[8:] for x in rows.split("\n"))
+        git = lambda *a, at=self.root: subprocess.run(["git", "-C", str(at), "-c", "user.name=x", "-c", "user.email=x@example.com", *a], check=True, capture_output=True)  # noqa: E731
+        git("branch", "-M", "main")
+        away = Path(self.tmp.name) / "clone"
+        git("clone", "-q", str(self.root), str(away))
+        git("checkout", "-q", "-b", "mine", at=away)
+        (away / "pay.py").write_text(BAD, "utf-8")
+        git("add", "-A", at=away)
+        git("commit", "-q", "-m", "Pay", at=away)
+        run = lambda **env: subprocess.run(["bash", "-e", "-o", "pipefail", "-c", script], cwd=str(away), capture_output=True, text=True, env=dict(os.environ, HERE=str(ROOT), **env))  # noqa: E731
+        self.assertEqual(run(BASE="main", STRICT="true").returncode, 1)
+        soft = run(BASE="main", STRICT="false")
+        self.assertEqual((soft.returncode, "::error file=pay.py,line=4" in soft.stdout), (0, True))
+        self.assertEqual(run(BASE="", STRICT="true").returncode, 0)
+
+
+class Commands(Session):
+    def before(self, command, **more):
+        return self.hook("PreToolUse", tool_name="Bash", tool_input={"command": command}, **more).get("hookSpecificOutput", {}).get("permissionDecisionReason", "")
+
+    def test_work_of_the_user_is_not_thrown_away_unasked(self):
+        self.write("orders.py", "mine = 1\n")
+        self.write("notes.txt", "mine\n")
+        self.ask("tidy up")
+        for command in ("git reset --hard", "git checkout -- .", "git checkout orders.py", "cd . && git restore orders.py", "git clean -fd", "git stash; git reset --hard HEAD"):
+            self.assertIn("never committed", self.before(command), command)
+        for command in ("git reset --soft HEAD", "git checkout -b new", "git clean -nd", "git restore --staged orders.py", "echo 'git reset --hard'", "git status"):
+            self.assertEqual(self.before(command), "", command)
+
+    def test_what_the_agent_wrote_itself_may_go(self):
+        self.ask("try something")
+        self.edit("orders.py", "x = 1\n")
+        self.edit("new.py", "x = 1\n")
+        self.assertEqual(self.before("git checkout -- . && git clean -fd"), "")
+
+    def test_going_around_the_hooks_of_the_project(self):
+        self.ask("commit this")
+        self.assertEqual(self.before("git commit --no-verify -m x"), "")  # there are none
+        self.write(".pre-commit-config.yaml", "repos: []\n")
+        for command in ("git commit --no-verify -m x", "git commit -nm x", "HUSKY=0 git commit -m x", "git -c core.hooksPath=/dev/null commit -m x", "git push --no-verify"):
+            self.assertIn("goes around the checks", self.before(command), command)
+        for command in ("git commit -m 'never use --no-verify'", "git commit -m n", "cat <<EOF\ngit commit --no-verify\nEOF"):
+            self.assertEqual(self.before(command), "", command)
+
+    def test_whoever_asked_for_it_is_not_asked(self):
+        self.write(".pre-commit-config.yaml", "repos: []\n")
+        self.ask("commit it with --no-verify please")
+        self.assertEqual(self.before("git commit --no-verify -m x"), "")
+
+    def test_commands_that_nobody_can_take_back(self):
+        self.ask("clean up")
+        for command in ("rm -rf ~", "rm -rf /", "sudo rm -fr $HOME/", "rm -r -f ~/*", "rm -rf .git", "git push --force origin main", "git push -f origin HEAD:main", "git push origin +main"):
+            self.assertTrue(self.before(command), command)
+        for command in ("rm -rf node_modules", "rm -rf ~/project/dist", "rm notes.txt", "git push origin main", "git push --force-with-lease origin main", "git push --force origin my-branch"):
+            self.assertEqual(self.before(command), "", command)
+
+    def test_a_package_with_almost_the_right_name(self):
+        self.ask("add a helper")
+        for command in ("npm install lodahs", "npm i -D expresss@4", "pip install reqeusts", "python3 x.py; pip install 'beautifulsoup==4'", "uv add djnago"):
+            self.assertIn("is almost", self.before(command), command)
+        for command in ("npm install lodash", "npm ci", "pip install -r requirements.txt", "pip install -e .", "npm i @types/node", "pip install Pillow python_dateutil", "npm install preact"):
+            self.assertEqual(self.before(command), "", command)
+
+    def test_the_questions_can_be_turned_off(self):
+        self.write(".watchdawg/RULES.md", "Ask: off\n")
+        self.ask("clean up")
+        self.assertEqual(self.before("rm -rf .git"), "")
+
+    def test_the_third_failure_in_a_row(self):
+        self.ask("repair it")
+        said = []
+        for i in range(4):
+            self.edit("orders.py", f"x = {i}\n")
+            said.append(self.hook("PostToolUse", tool_name="Bash", tool_input={"command": "pytest -q"}, tool_response={"stdout": "1 failed"}))
+        self.assertEqual([bool(x) for x in said], [False, False, True, False])
+        self.assertIn("failed 3 times", str(said[2]))
+
+    def test_running_it_again_without_an_edit_is_no_attempt(self):
+        self.ask("repair it")
+        self.edit("orders.py", "x = 1\n")
+        for _ in range(4):
+            self.assertEqual(self.hook("PostToolUse", tool_name="Bash", tool_input={"command": "pytest -q"}, tool_response={"stdout": "1 failed"}), {})
+
+    def test_a_correction_may_become_a_rule(self):
+        self.hook("SessionStart")
+        self.assertEqual(self.hook("UserPromptSubmit", prompt="add a filter"), {})
+        self.assertIn("RULES.md", str(self.hook("UserPromptSubmit", prompt="No, we never use floats here")))
+        self.assertEqual(self.hook("UserPromptSubmit", prompt="No, I told you so"), {})
+
+    def test_when_it_breaks_the_user_hears_of_it_once(self):
+        env = dict(os.environ, **ALONE, TMPDIR=str(self.temp), TEMP=str(self.temp), TMP=str(self.temp))
+        env.pop("WATCHDAWG_DEBUG", None)
+        said = [subprocess.run([sys.executable, "-B", str(HOOK)], input=json.dumps({"session_id": "s", "hook_event_name": "UserPromptSubmit", "prompt": ["no", "text"]}).encode(), capture_output=True, env=env) for _ in range(2)]
+        self.assertIn("stumbled", json.loads(said[0].stdout)["systemMessage"])
+        self.assertEqual([(x.returncode, bool(x.stdout)) for x in said], [(0, True), (0, False)])
+
+
+class Others(Session):
+    """The same work as Codex and Cursor report it."""
+
+    def test_codex(self):
+        self.hook("UserPromptSubmit", turn_id="t", prompt="let people pay")
+        patch = {"command": "*** Begin Patch\n*** Add File: pay.py\n+...\n*** Add File: other.py\n+x\n*** End Patch"}
+        self.hook("PreToolUse", turn_id="t", tool_name="apply_patch", tool_input=patch)
+        self.write("pay.py", BAD)
+        self.write("other.py", BAD.replace("pay", "refund"))
+        said = str(self.hook("PostToolUse", turn_id="t", tool_name="apply_patch", tool_input=patch, tool_response="Done"))
+        self.assertIn("pay.py:4", said)
+        self.assertIn("other.py:4", said)
+        self.assertEqual(self.hook("Stop", turn_id="t", stop_hook_active=False, last_assistant_message="Done.")["decision"], "block")
+        self.assertIn("systemMessage", self.hook("Stop", turn_id="t", stop_hook_active=True, last_assistant_message="Done."))
+
+    def test_codex_can_not_ask_so_the_second_time_after_an_answer_it_goes_through(self):
+        self.hook("UserPromptSubmit", turn_id="t", prompt="clean up")
+        ask = lambda: self.hook("PreToolUse", turn_id="t", tool_name="Bash", tool_input={"command": "rm -rf .git"}).get("hookSpecificOutput", {})  # noqa: E731
+        self.assertEqual(ask()["permissionDecision"], "deny")
+        self.assertEqual(ask()["permissionDecision"], "deny")
+        self.hook("UserPromptSubmit", turn_id="u", prompt="yes, go ahead")
+        self.assertEqual(ask(), {})
+
+    def cursor(self, name, **more):
+        env = dict(os.environ, **ALONE, TMPDIR=str(self.temp), TEMP=str(self.temp), TMP=str(self.temp), WATCHDAWG_DEBUG="1")
+        event = dict({"conversation_id": "c", "hook_event_name": name, "cursor_version": "3", "workspace_roots": [str(self.root)]}, **more)
+        done = subprocess.run([sys.executable, "-B", str(HOOK)], input=json.dumps(event).encode(), capture_output=True, env=env, cwd=str(ROOT))
+        self.assertEqual(done.returncode, 0, done.stderr.decode())
+        return json.loads(done.stdout) if done.stdout.strip() else {}
+
+    def test_cursor(self):
+        self.assertIn("Read first", self.cursor("sessionStart")["additional_context"])
+        self.assertEqual(self.cursor("beforeSubmitPrompt", prompt="let people pay"), {"continue": True})
+        given = {"file_path": str(self.root / "pay.py"), "content": BAD}
+        self.assertEqual(self.cursor("preToolUse", tool_name="Write", tool_input=given), {"permission": "allow"})
+        self.write("pay.py", BAD)
+        self.assertIn("pay.py:4", self.cursor("postToolUse", tool_name="Write", tool_input=given, tool_output="{}")["additional_context"])
+        self.assertEqual(self.cursor("preToolUse", tool_name="Shell", tool_input={"command": "rm -rf .git", "working_directory": str(self.root)})["permission"], "deny")
+        self.assertEqual(self.cursor("stop", status="aborted", loop_count=0), {})
+        said = self.cursor("stop", status="completed", loop_count=3)["followup_message"]  # it counts over the whole conversation
+        self.assertIn("pay.py:4", said)
+        self.assertEqual(self.cursor("beforeSubmitPrompt", prompt=said), {"continue": True})
+        self.assertEqual(self.cursor("stop", status="completed", loop_count=4), {})
+
+    def test_a_failed_command_in_cursor(self):
+        self.cursor("beforeSubmitPrompt", prompt="repair it")
+        for i in range(3):
+            given = {"file_path": str(self.root / "orders.py"), "content": ""}
+            self.cursor("preToolUse", tool_name="Write", tool_input=given)
+            self.write("orders.py", f"x = {i}\n")
+            self.cursor("postToolUse", tool_name="Write", tool_input=given, tool_output="{}")
+            said = self.cursor("postToolUse", tool_name="Shell", tool_input={"command": "npm test"}, tool_output=json.dumps({"exitCode": 1, "stdout": "no"}))
+        self.assertIn("failed 3 times", said["additional_context"])
 
 
 if __name__ == "__main__":

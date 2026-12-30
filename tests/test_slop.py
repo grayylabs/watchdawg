@@ -32,7 +32,12 @@ class Lines(unittest.TestCase):
             ("a.ts", "try { go(); } catch (e) {}\n", "try { go(); } catch (e) { report(e); }\n"),
             ("a.ts", "try {\n  go();\n} catch {\n  return null;\n}\n", "try {\n  go();\n} catch {\n  // the file may be gone already\n}\n"),
             ("a.js", "save().catch(() => {});\n", "save().catch((e) => report(e));\n"),
-            ("A.java", "try { go(); } catch (IOException e) { }\n", "try { go(); } catch (IOException e) { throw new X(e); }\n")])
+            ("A.java", "try { go(); } catch (IOException e) { }\n", "try { go(); } catch (IOException e) { throw new X(e); }\n"),
+            ("a.go", "func load() (int, error) {\n\tx, err := go_()\n\tif err != nil {\n\t\treturn 0, nil\n\t}\n\treturn x, nil\n}\n", "func load() (int, error) {\n\tx, err := go_()\n\tif err != nil {\n\t\treturn 0, err\n\t}\n\treturn x, nil\n}\n"),
+            ("a.go", "func f() {\n\tif err := go_(); err != nil {\n\t}\n}\n", "func f() *T {\n\tif err := go_(); err != nil {\n\t\treturn nil\n\t}\n\treturn t\n}\n"),
+            ("a.rs", "match go() {\n    Ok(x) => use_it(x),\n    Err(_) => {}\n}\n", "match go() {\n    Ok(x) => use_it(x),\n    Err(e) => return Err(e),\n}\n"),
+            ("a.rb", "begin\n  go\nrescue => e\nend\n", "begin\n  go\nrescue KeyError\n  nil\nend\n"),
+            ("a.rb", "x = go rescue nil\n", "x = go\n")])
 
     def test_checks_that_were_switched_off(self):
         self.each("silenced", [
@@ -114,7 +119,7 @@ class Lines(unittest.TestCase):
                 self.assertLessEqual({p.name for p in slop.points(name, text)}, {name})
 
     def test_every_kind_says_what_to_do(self):
-        text = Path(slop.__file__).read_text("utf-8")
+        text = "".join(Path(slop.__file__).with_name(x).read_text("utf-8") for x in ("slop.py", "cheat.py", "calls.py", "watch.py"))
         for kind in slop.KINDS:
             self.assertGreaterEqual(text.count(f'"{kind}"'), 1 if kind in ("rule",) else 2 - (kind in ("claim", "copy", "drifted")), kind)
 
