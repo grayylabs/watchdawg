@@ -314,7 +314,8 @@ def braces(name, text, came, test, say):
         if inside(m.start(), m.end()) and not asks:
             say("swallowed", line(m.start()), "every error is caught here, and nobody hears of it")
     for m in re.finditer(r"\.catch\(\s*(?:\(?\w*\)?\s*=>\s*(?:\{\s*(?:return\b[^;{}]{0,12};?)?\s*\}|null|undefined|false|\[\s*\]|\(\{\s*\}\)|\"\"|(?:[A-Z_\d]*(?:DEFAULT|FALLBACK|EMPTY|INITIAL)[A-Z_\d]*|(?:default|fallback|empty|initial)(?:[A-Z]\w*)?))|noop)\s*\)", code):
-        if inside(m.start(), m.end()):
+        beside = re.search(r"//.*|/\*.*", text[m.end():].split("\n")[0])
+        if inside(m.start(), m.end()) and not (beside and explained(beside[0], [], 0)):
             say("swallowed", line(m.start()), "the error of this promise is dropped, and nobody hears of it")
     if test and re.search(SCRIPTS, name):
         cheat.scripts(name, text, came, say)
