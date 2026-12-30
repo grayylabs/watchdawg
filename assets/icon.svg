@@ -1,9 +1,8 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
-<rect width="1024" height="1024" rx="224" fill="#1b2421"/>
-<path d="M300 330 Q400 262 512 262 Q624 262 724 330 L748 560 Q744 640 668 690 L624 776 Q590 822 512 822 Q434 822 400 776 L356 690 Q280 640 276 560 Z" fill="#e9c45c"/>
-<path d="M322 300 Q236 204 176 236 Q128 268 158 420 Q178 520 244 566 Q290 440 384 330 Q352 326 322 300 Z" fill="#e9c45c" stroke="#1b2421" stroke-width="26" stroke-linejoin="round"/>
-<path d="M702 300 Q788 204 848 236 Q896 268 866 420 Q846 520 780 566 Q734 440 640 330 Q672 326 702 300 Z" fill="#e9c45c" stroke="#1b2421" stroke-width="26" stroke-linejoin="round"/>
-<circle cx="410" cy="520" r="37" fill="#1b2421"/><circle cx="614" cy="520" r="37" fill="#1b2421"/>
-<path d="M438 640 Q512 606 586 640 Q590 700 512 728 Q434 700 438 640 Z" fill="#1b2421"/>
-<path d="M512 722 V772" stroke="#1b2421" stroke-width="22" stroke-linecap="round"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024" role="img" aria-label="Watchdawg: a guard dog in sunglasses">
+<rect width="1024" height="1024" rx="224" fill="#3a3a3a"/>
+<g transform="translate(512 512) scale(1.62) translate(-245 -238)">
+<g fill="none" stroke="#fff" stroke-linejoin="miter" stroke-miterlimit="6"><path stroke-width="17" d="M245 146 Q282 146 304 138 L366 26 Q400 96 404 196 Q416 250 392 298 L330 342 L326 400 Q312 452 245 454 Q178 452 164 400 L160 342 L98 298 Q74 250 86 196 Q90 96 124 26 L186 138 Q208 146 245 146Z"/><path stroke-width="11" stroke-linecap="round" stroke-linejoin="round" d="M326 128 L358 84 L370 140M164 128 L132 84 L120 140M245 398V414M245 414Q262 428 282 420M245 414Q228 428 208 420"/><path stroke-width="11" stroke-linecap="round" d="M114 210Q245 190 376 210"/><path stroke-width="10" d="M222 240Q245 228 268 240M380 220L404 212M110 220L86 212"/></g>
+<path fill="#fff" d="M264 212Q324 200 380 213Q387 262 358 288Q328 308 298 290Q270 268 264 212ZM226 212Q166 200 110 213Q103 262 132 288Q162 308 192 290Q220 268 226 212ZM208 356Q245 344 282 356Q280 382 245 398Q210 382 208 356Z"/>
+<path fill="none" stroke="#3a3a3a" stroke-width="11" stroke-linecap="round" d="M328 230L302 270M352 234L326 274M162 230L136 270M186 234L160 274"/>
+</g>
 </svg>

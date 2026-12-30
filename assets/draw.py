@@ -5,8 +5,10 @@ from pathlib import Path
 from xml.sax.saxutils import escape
 
 HERE = Path(__file__).resolve().parent
-LOOKS = {"light": {"ink": "#1b2421", "soft": "#5a6560", "line": "#c9d0cc", "card": "#ffffff", "gold": "#e9c45c", "other": "#a9b2ad"},
-         "dark": {"ink": "#eef1ef", "soft": "#a4aea9", "line": "#46514c", "card": "#1b2421", "gold": "#e9c45c", "other": "#6b7671"}}
+# Charcoal is the Grayy Labs colour. "with" and "alone" are the bars of the results.
+CHARCOAL = "#3a3a3a"
+LOOKS = {"light": {"ink": "#1f2328", "soft": "#59636e", "line": "#d1d9e0", "card": "none", "with": CHARCOAL, "other": "#7d858e", "alone": "#adb3ba"},
+         "dark": {"ink": "#f0f6fc", "soft": "#9198a1", "line": "#3d444d", "card": "none", "with": "#ffffff", "other": "#8b929b", "alone": "#59616a"}}
 FONT = "font-family=\"-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif\""
 MONO = "font-family=\"ui-monospace, 'SF Mono', Menlo, Consolas, monospace\""
 
@@ -16,6 +18,15 @@ STEPS = [
     ("Change it", ["small changes, each in", "all of its places"], "prove same", ["runs old against new and", "shows every difference"]),
     ("Could it tell?", ["what the probe missed", "gets a better probe"], "breaks it", ["small faults in the changed", "lines: does it notice?"]),
     ("Report", ["what is better, what is", "different, what stays"], "receipts", ["what ran, on which", "versions, with what result"]),
+]
+
+# From docs/EVALS.md: how many of how many, by Claude Code alone, Superpowers and Watchdawg. Two runs are added up.
+WHO = ["Claude Code alone", "Superpowers", "Watchdawg"]
+RESULTS = [
+    ("Drifted copies repaired", "two runs, 6 in each", 12, [10, 7, 12]),
+    ("Hidden errors brought to light", "two runs, 5 in each", 10, [0, 0, 10]),
+    ("Unused code removed", "two runs, 8 in each", 16, [10, 10, 11]),
+    ("Problems found in code reviews", "eight real changes", 98, [33, 37, 38]),
 ]
 
 
@@ -37,9 +48,9 @@ def how(look):
         parts.append(f'<rect x="{x + .75}" y="28.75" width="{wide - 1.5}" height="{high}" rx="10" fill="{look["card"]}" stroke="{look["line"]}" stroke-width="1.5"/>')
         parts.append(text(x + 14, 56, step, 16, look["ink"], 650))
         parts += [text(x + 14, 78 + 18 * n, w, 12.5, look["soft"]) for n, w in enumerate(words)]
-        parts.append(f'<rect x="{x}" y="184" width="{wide}" height="{high}" rx="10" fill="{look["gold"]}"/>')
-        parts.append(text(x + 14, 211, command, 15, "#1b2421", 700, font=MONO))
-        parts += [text(x + 14, 233 + 18 * n, w, 12.5, "#1b2421") for n, w in enumerate(checks)]
+        parts.append(f'<rect x="{x}" y="184" width="{wide}" height="{high}" rx="10" fill="{CHARCOAL}" stroke="#5a5a5a"/>')
+        parts.append(text(x + 14, 211, command, 15, "#ffffff", 700, font=MONO))
+        parts += [text(x + 14, 233 + 18 * n, w, 12.5, "#c8c8c8") for n, w in enumerate(checks)]
         if i:
             parts.append(f'<path d="M{x - gap + 3} 75 h{gap - 8} m-5 -4.5 l5 4.5 l-5 4.5" fill="none" stroke="{look["soft"]}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>')
     left, right = 2.5 * wide + 2 * gap, 3.5 * wide + 3 * gap
@@ -48,9 +59,34 @@ def how(look):
     return picture(5 * wide + 4 * gap, 278, "How a clean-up works: read, decide, change it, run old against new, break it on purpose, report.", parts)
 
 
+def results(look):
+    left, plot, parts = 250, 530, []
+    fills = [look["alone"], look["other"], look["with"]]
+    x = left
+    for who, fill in zip(WHO, fills):
+        parts.append(f'<rect x="{x}" y="6" width="12" height="12" rx="3" fill="{fill}"/>')
+        parts.append(text(x + 19, 17, who, 13, look["ink"]))
+        x += 47 + 7 * len(who)
+    y = 44
+    for title, note, of, counts in RESULTS:
+        parts.append(text(left - 16, y + 25, title, 14, look["ink"], 600, "end"))
+        parts.append(text(left - 16, y + 44, note, 12, look["soft"], anchor="end"))
+        for i, (count, fill) in enumerate(zip(counts, fills)):
+            top, wide = y + 20 * i, max(plot * count / of, 4)
+            parts.append(f'<rect x="{left}" y="{top}" width="{wide:.1f}" height="16" rx="3" fill="{fill}"/>')
+            best = i == len(counts) - 1
+            parts.append(text(left + wide + 8, top + 12.5, f"{count} of {of}", 12.5, look["ink" if best else "soft"], 600 if best else 400))
+        y += 84
+    return picture(880, y - 22, "What Claude Code alone, Superpowers and Watchdawg repaired and found.", parts)
+
+
+PICTURES = {"how": how, "results": results}
+
+
 def main():
     for name, look in LOOKS.items():
-        (HERE / f"how-{name}.svg").write_text(how(look), "utf-8")
+        for picture_name, draw in PICTURES.items():
+            (HERE / f"{picture_name}-{name}.svg").write_text(draw(look), "utf-8")
     print("drawn")
 
 
