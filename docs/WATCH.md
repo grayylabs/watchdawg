@@ -77,8 +77,9 @@ is only a rule, and a rule can be forgotten.
 | **Comes from how you work** | You're told when a change touches sign-in, money, a database or the like, so that you have it reviewed | Vague requests, long sessions, code that nobody understood |
 
 It knows Python best, then JavaScript and TypeScript, then Go, Rust, Java, C#, PHP and Ruby, and a little of Kotlin and
-Swift. It needs a project with git. In one with more than about 4 MB of code it doesn't search for copies, of a change
-it looks at the first 150 files, and where git needs more than 8 seconds only the rules hold.
+Swift. It needs a project with git. Elsewhere only the rules hold, and you're told so once. In a project with more than
+about 4 MB of code it doesn't search for copies, of a change it looks at the first 150 files, and where git needs more
+than 8 seconds only the rules hold.
 
 ## How often it's right
 
