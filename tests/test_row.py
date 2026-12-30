@@ -94,6 +94,37 @@ class Row(Session):
         self.stop()
         self.assertIsNone(self.row())
 
+    def test_a_turn_that_the_program_began_takes_nothing_away(self):
+        told = "<task-notification>\nA background command is done.\n</task-notification>"
+        self.ask("add parts")
+        self.edit("billing.py", LONG)
+        self.stop()
+        self.ask(told)
+        self.stop()
+        self.assertEqual(self.row()["button"], "Review")
+        self.ask(told)
+        self.edit("notes.py", GOOD)  # it goes on working, and the review is still to come
+        self.stop()
+        self.assertEqual(self.row()["button"], "Review")
+        self.ask(told)
+        self.run_('python3 "/x/skills/review/scripts/watchdawg.py" look')
+        self.stop()
+        self.assertIsNone(self.row())
+
+    def test_what_a_turn_of_the_program_put_right_is_not_offered_again(self):
+        told = "<task-notification>\nA background command is done.\n</task-notification>"
+        self.ask("let people pay")
+        self.edit("pay.py", BAD)
+        self.held()
+        self.stop(again=True)
+        self.ask(told)
+        self.stop()
+        self.assertEqual(self.row()["button"], "Fix")
+        self.ask(told)
+        self.edit("pay.py", GOOD)
+        self.stop()
+        self.assertIsNone(self.row())
+
     def test_a_clean_up_wants_a_proof(self):
         self.ask("Clean up the parts")
         self.edit("parts.py", LONG)
