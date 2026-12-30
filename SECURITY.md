@@ -31,6 +31,10 @@ requests, the names of the commands that ran tests or that you were asked about,
 user can open (`watchdawg-<user id>` in the temporary folder). It goes when the session ends, and after seven
 days at the latest once you start another one. The hooks run nothing of the project. `Watch: off` ends them.
 
+**The row above the prompt speaks for you only when you press.** Its button starts a command of Watchdawg, or sends the
+agent a request in our words, with the names and lines of the files it's about. Nothing out of your code is quoted in it.
+The row reads what the hooks noted, listens to no tool call and sends nothing over the network.
+
 **The questions before a command are no lock.** They catch accidents that are plain to see. A command inside of a
 script, or one that is written in an unusual way, goes through. What your agent may do is up to its own settings.
 

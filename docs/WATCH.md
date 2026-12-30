@@ -11,6 +11,7 @@ You can turn it off, see below.
 3. **After each edit** it looks at the new lines of that file. Each point is named once.
 4. **When the agent says that it's done** it looks at everything that changed since your request, also at files that a command wrote. If something is there, the agent is held up once. It puts it right, or says why it stays.
 5. **If a fault is still there after that,** you get a line about it.
+6. **If there is a next step worth taking,** it waits for you in [a row above the prompt](#the-row-above-the-prompt).
 
 Two more things happen on the way:
 
@@ -20,6 +21,29 @@ Two more things happen on the way:
 No edit is ever blocked, and nobody is held up twice. If the program itself fails, the work goes on without it, and
 you hear about that once.
 A step takes about a twentieth of a second, the look at the end a fifth of a second in a small project.
+
+## The row above the prompt
+
+The watching needs nobody to remember it. A review or a proof does. So after a change Claude Code shows one line, with a
+button for the next step:
+
+```
+Watchdawg  This change touches money  [ Review ] [ Hide ]
+```
+
+| It says | When | The button |
+|---|---|---|
+| 1 point left in pay.py | the agent was held up, and a fault is still there | **Fix** asks the agent to put it right, or to say why it stays |
+| 3 files changed, and no check has passed since | the project has tests, or the agent said that they pass | **Run checks** |
+| This change touches money | 20 new lines or more, in sign-in, money, private data, a database and the like | **Review** starts `/watchdawg:review` |
+| 412 new lines in 9 files | 300 new lines or ten files | **Review** |
+| Cleaned up, but not compared with how it worked before | you asked for a clean-up | **Prove** starts `/watchdawg:prove` |
+
+It shows one step at a time, the most urgent first, and a review that had to wait comes after the next request. Each is
+offered once. With nothing to do there is no row, and nothing starts before you press.
+
+It's there in Claude Code only. We tried it in the terminal, with version 2.1.353. In the desktop app nobody has looked at it yet.
+To turn it off, use the plugin's setting `row`.
 
 ## Before a command that can't be taken back
 
@@ -84,7 +108,7 @@ same cases. The whole way was tried in Claude Code with a scripted agent. If it'
 
 ## Settings
 
-For you, in all projects: the plugin's setting `watch`, in `/plugin`.
+For you, in all projects: the plugin's settings `watch` and `row`, in `/plugin`.
 For one project: a line in `.watchdawg/RULES.md`, which you can commit.
 
 | | |
