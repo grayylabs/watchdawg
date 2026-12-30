@@ -1,0 +1,37 @@
+# Contributing
+
+The most useful thing you can send is a mistake: a problem Watchdawg missed, a false alarm, or a clean-up
+that broke something. Open an issue with the "Missed or false" form. Please use a small made-up example and
+never your private code.
+
+## Changing the rules
+
+The rules are the files in `skills/`. They're short on purpose, because your agent reads them every time.
+
+1. Say which real mistake your change is for, with a small example.
+2. Run the three clean-up projects before and after, and put both results into the pull request:
+
+   ```sh
+   python3 evals/cleanup/bench.py lay /tmp/cleanup      # then let your agent do each ask.md
+   python3 evals/cleanup/bench.py check /tmp/cleanup
+   ```
+
+Please don't read the `truth.json` files before you write a rule. The projects only tell us something as long
+as nobody writes rules for them.
+
+Shorter rules are as welcome as new ones.
+
+## Changing the program
+
+It lives in `skills/review/scripts/`:
+
+| File | What it does |
+|---|---|
+| `watchdawg.py` | the commands, and the review |
+| `prove.py` | runs old and new and compares them |
+| `facts.py` | checks what a text says against the project |
+| `look.py` | finds copies next to a change |
+
+It has to keep working with nothing but Python 3.9 and git. It must not send anything anywhere, and only
+`prove` and `run` may run the project's code. Run the tests with `./tests/all.sh`. A bug fix needs a test
+that fails without it.

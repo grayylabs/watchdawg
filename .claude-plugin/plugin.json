@@ -1,0 +1,14 @@
+{
+  "name": "watchdawg",
+  "version": "0.1.0",
+  "description": "Makes your codebase better and shows that nothing broke. Your coding agent finds what drifted apart, stopped halfway or is used by nobody, cleans it up, and runs the old version against the new one. It also reviews changes, repairs what it found, and remembers what you decided.",
+  "author": { "name": "Grayy Labs" },
+  "license": "MIT",
+  "keywords": [
+    "code-review",
+    "security",
+    "quality",
+    "testing",
+    "agent-skills"
+  ]
+}

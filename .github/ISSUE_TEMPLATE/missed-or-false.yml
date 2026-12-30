@@ -1,0 +1,31 @@
+name: Missed or false
+description: Watchdawg missed a real fault, or reported something that isn't one.
+labels: ["eval"]
+body:
+  - type: markdown
+    attributes:
+      value: Please make the example small and made up. Never post private code, names, keys or customer data.
+  - type: dropdown
+    id: kind
+    attributes:
+      label: What happened?
+      options: ["It missed a real fault", "It reported something that isn't a fault", "A repair was wrong or half done"]
+    validations: { required: true }
+  - type: textarea
+    id: change
+    attributes:
+      label: The change
+      description: A small diff, with the surrounding code that matters.
+      render: diff
+    validations: { required: true }
+  - type: textarea
+    id: truth
+    attributes:
+      label: What is true
+      description: Who does what, in which state, and what comes out?
+    validations: { required: true }
+  - type: input
+    id: setup
+    attributes:
+      label: Agent and model
+      placeholder: Claude Code, Sonnet 5.6

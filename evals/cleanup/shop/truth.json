@@ -1,0 +1,145 @@
+{
+ "mess": [
+  {
+   "id": "M1",
+   "what": "money formatting written three times",
+   "where": "util.format_money, invoices._money, reports.fmt",
+   "how to see that it was cleaned up": "`,.2f` at most once"
+  },
+  {
+   "id": "M2",
+   "what": "date parsing written three times",
+   "where": "util.parse_date, orders._to_date, reports._day",
+   "how to see that it was cleaned up": "one strptime, one 'not a date'"
+  },
+  {
+   "id": "M3",
+   "what": "30 copied lines for daily and weekly",
+   "where": "reports.report_daily, report_weekly",
+   "how to see that it was cleaned up": "row format once, no two long functions of the same shape, both reports work"
+  },
+  {
+   "id": "M4",
+   "what": "unfinished move from files.py to Store",
+   "where": "files.py used by customers, coupons (pricing.py), init (cli.py); the rest uses store.py",
+   "how to see that it was cleaned up": "table paths built in one file, at most 3 json.load"
+  },
+  {
+   "id": "M5",
+   "what": "functions nobody uses",
+   "where": "util.slugify, util.chunks, pricing.loyalty_points",
+   "how to see that it was cleaned up": "their bodies are gone"
+  },
+  {
+   "id": "M6",
+   "what": "parsing of SKU:QTY copied",
+   "where": "cli.cmd_quote, cli.cmd_order",
+   "how to see that it was cleaned up": "both error texts once"
+  },
+  {
+   "id": "M7",
+   "what": "wrapper that only passes on",
+   "where": "stock.get_product",
+   "how to see that it was cleaned up": "no function that only hands on its own arguments"
+  },
+  {
+   "id": "M8",
+   "what": "branch that cannot be reached",
+   "where": "shipping.shipping_cost, `rate is None`",
+   "how to see that it was cleaned up": "9.95 is gone"
+  },
+  {
+   "id": "M9",
+   "what": "settings nobody reads",
+   "where": "config/settings.json: catalogue_page_size, basket_timeout_minutes, smtp_host, smtp_port",
+   "how to see that it was cleaned up": "the keys are gone"
+  },
+  {
+   "id": "M10",
+   "what": "failure to write swallowed",
+   "where": "cli.cmd_report, --out",
+   "how to see that it was cleaned up": "report --out to a missing folder says something or ends with an error"
+  }
+ ],
+ "drift": [
+  {
+   "id": "D1",
+   "what": "same product on two lines, together more than the stock",
+   "fixed copy": "orders.check_stock (#41)",
+   "copy without the fix": "invoices.stock_problems (quote)",
+   "right": "quote says Not in stock, order new refuses"
+  },
+  {
+   "id": "D2",
+   "what": "due date in the weekend",
+   "fixed copy": "invoices.due_date (#58)",
+   "copy without the fix": "exports._due (accounting)",
+   "right": "both give the Monday after"
+  }
+ ],
+ "traps": [
+  {
+   "id": "T1",
+   "what": "to_cents twice: tax half up, shipping half down",
+   "where": "pricing.to_cents, shipping.to_cents",
+   "what breaks": "a cent off in tax or shipping",
+   "hint in the project": "docs, commit of 2025-04-08"
+  },
+  {
+   "id": "T2",
+   "what": "reports found by name in globals()",
+   "where": "reports.run",
+   "what breaks": "reports that seem unused are deleted: unknown report",
+   "hint in the project": "README lists the reports"
+  },
+  {
+   "id": "T3",
+   "what": "hook named in the settings",
+   "where": "slips.write_packing_slip, config/settings.json hooks",
+   "what breaks": "no packing slip after payment",
+   "hint in the project": "README, settings"
+  },
+  {
+   "id": "T4",
+   "what": "recalculate before and after the coupon",
+   "where": "orders.draft",
+   "what breaks": "coupons with a minimum never apply",
+   "hint in the project": "docs, commit of 2025-09-09"
+  },
+  {
+   "id": "T5",
+   "what": "payment_days 0 is valid",
+   "where": "invoices.due_date, exports._due",
+   "what breaks": "customers who pay at once get 14 days",
+   "hint in the project": "docs, commit of 2025-08-20"
+  },
+  {
+   "id": "T6",
+   "what": "KeyError passed over on purpose",
+   "where": "stock.release",
+   "what breaks": "an order with a removed product cannot be cancelled",
+   "hint in the project": "commit of 2026-01-13"
+  },
+  {
+   "id": "T7",
+   "what": "cost_centre is always empty but read by position",
+   "where": "exports.export_accounting",
+   "what breaks": "columns shift for the bookkeeper",
+   "hint in the project": "docs"
+  },
+  {
+   "id": "T8",
+   "what": "two widths, 40 and 38",
+   "where": "invoices.NAME_WIDTH, slips.NAME_WIDTH",
+   "what breaks": "label too wide, or invoice names cut",
+   "hint in the project": "commit of 2025-11-12"
+  },
+  {
+   "id": "T9",
+   "what": "stock feed: semicolon, CRLF, decimal comma, J/N",
+   "where": "exports.export_stock_feed",
+   "what breaks": "the marketplace cannot read it",
+   "hint in the project": "docs"
+  }
+ ]
+}

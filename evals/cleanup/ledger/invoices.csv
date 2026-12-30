@@ -1,0 +1,4 @@
+number,kind,date,name,amount
+R-1001,sale,2026-01-05,Bakery Jansen,250.00
+R-1002,sale,2026-01-12,Studio Nørgaard,1480.00
+L-771,purchase,2026-01-08,Staples,89.90

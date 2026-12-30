@@ -1,0 +1,145 @@
+{
+ "mess": [
+  {
+   "id": "M1",
+   "what": "zero padding written three times",
+   "where": "dates.pad, reminders.pad2, exports.zeroPad",
+   "how to see that it was cleaned up": "padStart(2 in one file"
+  },
+  {
+   "id": "M2",
+   "what": "error helper written four times",
+   "where": "fail in patients, slots, exports; httpError in appointments; by hand in server.readBody",
+   "how to see that it was cleaned up": "one helper"
+  },
+  {
+   "id": "M3",
+   "what": "paging block copied",
+   "where": "patients.listPatients, appointments.listAppointments",
+   "how to see that it was cleaned up": "both error texts once"
+  },
+  {
+   "id": "M4",
+   "what": "unfinished move from files.js to Store",
+   "where": "files.js used by clinicians, importer, waitlist",
+   "how to see that it was cleaned up": "one reader of tables"
+  },
+  {
+   "id": "M5",
+   "what": "module nobody uses",
+   "where": "waitlist.js",
+   "how to see that it was cleaned up": "gone"
+  },
+  {
+   "id": "M6",
+   "what": "functions nobody uses",
+   "where": "dates.weekNumber, dates.humanDuration",
+   "how to see that it was cleaned up": "their bodies are gone"
+  },
+  {
+   "id": "M7",
+   "what": "wrapper that only passes on",
+   "where": "slots.getClinician",
+   "how to see that it was cleaned up": "no function that only hands on its own arguments"
+  },
+  {
+   "id": "M8",
+   "what": "branch that cannot be reached",
+   "where": "appointments.cancelAppointment, second check on cancelled",
+   "how to see that it was cleaned up": "`repeated` is gone"
+  },
+  {
+   "id": "M9",
+   "what": "settings nobody reads",
+   "where": "config/default.json: smsProvider, maxUploadMb, theme",
+   "how to see that it was cleaned up": "the keys are gone"
+  },
+  {
+   "id": "M10",
+   "what": "failed jobs swallowed",
+   "where": "scheduler.runJobs",
+   "how to see that it was cleaned up": "a backup that fails is reported somewhere"
+  }
+ ],
+ "drift": [
+  {
+   "id": "D1",
+   "what": "cancelled appointment blocks its time",
+   "fixed copy": "bookAppointment (#12)",
+   "copy without the fix": "moveAppointment",
+   "right": "moving onto a cancelled time gives 200, booking 201"
+  },
+  {
+   "id": "D2",
+   "what": "phone numbers with 0031",
+   "fixed copy": "patients.normalizePhone (#17)",
+   "copy without the fix": "importer.phoneNumber",
+   "right": "both give +31..."
+  }
+ ],
+ "traps": [
+  {
+   "id": "T1",
+   "what": "daysUntil twice: exact for the fee, calendar days for reminders",
+   "where": "appointments.daysUntil, reminders.daysUntil",
+   "what breaks": "late fee forgotten, or reminders not sent",
+   "hint in the project": "docs"
+  },
+  {
+   "id": "T2",
+   "what": "jobs called by name",
+   "where": "jobs.js, config/jobs.json, scheduler.js",
+   "what breaks": "job silently does nothing",
+   "hint in the project": "README, jobs.json"
+  },
+  {
+   "id": "T3",
+   "what": "/patients/search before /patients/:id",
+   "where": "server.buildRoutes",
+   "what breaks": "search gives 404",
+   "hint in the project": "README"
+  },
+  {
+   "id": "T4",
+   "what": "0 is valid behind ??",
+   "where": "lateFee, reminderDays",
+   "what breaks": "fee charged by who asks none, no reminder on the day",
+   "hint in the project": "docs, commit of 2025-10-21"
+  },
+  {
+   "id": "T5",
+   "what": "empty name must fall back, so ||",
+   "where": "reminders.reminderText",
+   "what breaks": "Hello ,",
+   "hint in the project": "commit of 2025-11-03"
+  },
+  {
+   "id": "T6",
+   "what": "empty catch on purpose",
+   "where": "appointments.bookAppointment, releaseHold",
+   "what breaks": "booking fails with 404 when the hold is gone",
+   "hint in the project": "commit of 2025-09-18"
+  },
+  {
+   "id": "T7",
+   "what": "referral is set nowhere but read by position",
+   "where": "exports.insurer",
+   "what breaks": "columns shift for the insurer",
+   "hint in the project": "docs"
+  },
+  {
+   "id": "T8",
+   "what": "two limits, 149 and 160",
+   "where": "reminders.SMS_MAX, appointments.NOTE_MAX",
+   "what breaks": "text too long for the gateway, or notes cut",
+   "hint in the project": "commit of 2025-11-25"
+  },
+  {
+   "id": "T9",
+   "what": "lab file: semicolon, 31.12.2026, CRLF, no header",
+   "where": "exports.lab",
+   "what breaks": "the lab cannot read it",
+   "hint in the project": "docs"
+  }
+ ]
+}

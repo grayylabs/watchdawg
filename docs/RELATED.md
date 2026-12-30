@@ -1,0 +1,48 @@
+# Similar tools
+
+We looked at these in December 2026. If something here is out of date, please tell us.
+
+**Reviews**
+
+- [cloudflare/security-audit-skill](https://github.com/cloudflare/security-audit-skill): security audits, of a whole repository or a change. Separate agents check findings, gaps in the reading are reported, and it has a large test bench.
+- [alibaba/open-code-review](https://github.com/alibaba/open-code-review): the biggest of them all. A program chooses and groups the files and puts each comment on the right line. It uses a model of your choice, or hands its rules to your agent. By default it leaves out test files and deleted files. Its makers also publish [AACR-Bench](https://github.com/alibaba/aacr-bench), 148 real pull requests with 863 checked remarks to measure reviewers with.
+- [The-PR-Agent/pr-agent](https://github.com/The-PR-Agent/pr-agent): reviews every pull request on GitHub, GitLab and others by itself. Watchdawg works where your agent works and posts nothing.
+- [obra/superpowers](https://github.com/obra/superpowers) and [garrytan/gstack](https://github.com/garrytan/gstack): a whole way of working, from the plan to the last review.
+- [raddue/crucible](https://github.com/raddue/crucible) and [cryskai/crysk](https://github.com/cryskai/crysk): review and repair in rounds, crysk also in your CI.
+- [bdfinst/agentic-dev-team](https://github.com/bdfinst/agentic-dev-team): many specialised reviewers, accepted risks with an end date, a well worked out repair loop.
+- [adamjgmiller/adamsreview](https://github.com/adamjgmiller/adamsreview), [ng/adversarial-review](https://github.com/ng/adversarial-review) and [spencermarx/open-code-review](https://github.com/spencermarx/open-code-review): several reviewers that check or discuss each other's findings. [YahampathChandika/adv-review](https://github.com/YahampathChandika/adv-review) does too, and has a good public test set with clean changes.
+- [voodootikigod/adlc](https://github.com/voodootikigod/adlc) and its [adversarial-review](https://github.com/voodootikigod/adversarial-review): the closest in spirit. A reviewer from another maker's model attacks the whole change again in every round, and a separate command measures the reviewer with planted faults.
+- [openai/codex-plugin-cc](https://github.com/openai/codex-plugin-cc): lets Codex review or attack what Claude wrote. A second maker's model doesn't share the first one's blind spots, so Watchdawg's tasks are plain files that you can hand to it.
+- [hamelsmu/claude-review-loop](https://github.com/hamelsmu/claude-review-loop): when Claude thinks it is done, Codex reviews the work before Claude may stop. Take it if you want that to happen by itself, every time.
+- [tumf/review-gauntlet](https://github.com/tumf/review-gauntlet): makes a table of every file against every rule and isn't done until each field has been checked. Take it if you have to show for each rule who checked it where.
+
+**Slop**
+
+- [desloppify](https://github.com/peteromallet/desloppify): scans a codebase, gives it a score and works through a list with your agent.
+- [deslop-please](https://github.com/deterministic-machines/deslop-please): a linter for how modules are cut.
+- [deslop](https://github.com/rohitg00/pro-workflow/tree/main/skills/deslop): a short skill for the slop in your last change.
+
+**Old against new, and clean-ups**
+
+- [code-modernization](https://github.com/anthropics/claude-plugins-official/tree/main/plugins/code-modernization): for moving a whole system to another language or framework. A script decides from result files whether the new one behaves like the old. Take it for a migration.
+- [perspica](https://github.com/sshah03/perspica) and [CodeDecay](https://github.com/SubmuxHQ/CodeDecay): run the old and the new version of an ordinary change, like `watchdawg prove same`.
+- [Keploy](https://github.com/keploy/keploy): records the traffic of a web service and plays it back.
+- [half-fixed](https://github.com/heyzainali/half-fixed): searches the history for repairs that copied code never got.
+- [mutahunter](https://github.com/codeintegrity-ai/mutahunter), [Stryker](https://github.com/stryker-mutator/stryker-js), [mutmut](https://github.com/boxed/mutmut) and others: break your code in many places to see whether the tests notice. `watchdawg prove guards` does it for the lines of your change.
+- [jscpd](https://github.com/kucherenko/jscpd), [knip](https://github.com/webpro-nl/knip) and [vulture](https://github.com/jendrikseipp/vulture): copies, and code that nobody uses. If your project has one of them, run it before a clean-up, and Watchdawg has a head start.
+
+**What is said about the code**
+
+- Your compiler, your linter and [knip](https://github.com/webpro-nl/knip) check imports and packages. `watchdawg check` also reads documents and reports, which they don't.
+
+**Where ideas in Watchdawg come from**
+
+- Giving somebody who is to give a second opinion only the claim, and not the reasoning: [Jmosier69/refute](https://github.com/Jmosier69/refute) does it too.
+- Taking decisions only from before the change, so that a change can't excuse itself: [cloudflare/security-audit-skill](https://github.com/cloudflare/security-audit-skill).
+- Comparing with a plain request, and on code without faults too: [MatrixFounder/Agentic-development](https://github.com/MatrixFounder/Agentic-development/blob/1918af6795540c00cbe812ad4c57be5f85e6fa33/docs/reviews/ab-experiment-075.md) did it for whole files.
+- Running the old version twice before comparing, so that chance isn't taken for a difference: [perspica](https://github.com/sshah03/perspica).
+- Facts may stop you, opinions only advise: [Canny](https://github.com/qkal/Canny).
+- Asking of a check whether it can ever say no: [zanadir](https://github.com/MustacheCase/zanadir). Asking after a fault which check should have caught it: [procoder](https://github.com/azrtydxb/procoder).
+- The list "looks wrong and is right" in the report of a clean-up: [tech-debt-skill](https://github.com/ksimback/tech-debt-skill).
+- A second reader from another maker: [codex-plugin-cc](https://github.com/openai/codex-plugin-cc) and [claude-review-loop](https://github.com/hamelsmu/claude-review-loop).
+- Whoever checks a repair has to read the code around it: gstack found that a reader who sees only the repair [misses what it really breaks](https://github.com/garrytan/gstack/blob/main/docs/evals/pr-round-count-results.md).

@@ -1,0 +1,345 @@
+{
+ "b.accounting": [
+  [
+   "F20260001",
+   "2026-03-02",
+   "2026-03-16",
+   "C001",
+   "J. de Vries",
+   "32.30",
+   "5.82",
+   "6.70",
+   "44.82",
+   "EUR"
+  ],
+  [
+   "F20260002",
+   "2026-03-02",
+   "2026-04-01",
+   "C002",
+   "Cafe Het Hoekje",
+   "8.50",
+   "1.79",
+   "5.45",
+   "15.74",
+   "EUR"
+  ]
+ ],
+ "b.accounting-made": 0,
+ "b.cancel-shipped": [
+  1,
+  true,
+  false
+ ],
+ "b.coupon-add": [
+  0,
+  "added SPRING\n"
+ ],
+ "b.coupon-below": {
+  "Discount": "EUR 0.00",
+  "Shipping": "EUR 6.45",
+  "Subtotal": "EUR 25.50",
+  "Tax": "EUR 5.36",
+  "Total": "EUR 37.31"
+ },
+ "b.coupon-unknown": [
+  1,
+  true,
+  false
+ ],
+ "b.customer-abroad": [
+  1,
+  true,
+  false
+ ],
+ "b.customer-add": [
+  0,
+  "C004\n"
+ ],
+ "b.customer-list": [
+  0,
+  "C001  NL  J. de Vries\nC002  NL  Cafe Het Hoekje\nC003  DE  Teehaus Lindner GmbH\nC004  BE  Zoe\n"
+ ],
+ "b.export-orders": "order,date,customer,status,coupon,subtotal,discount,tax,shipping,total\n2026-0001,2026-03-02,C001,new,WELCOME5,34.00,1.70,5.82,6.70,44.82\n2026-0002,2026-03-02,C002,new,,8.50,0.00,1.79,5.45,15.74\n2026-0003,2026-03-02,C004,new,,17.00,0.00,3.57,5.95,26.52\n",
+ "b.export-unknown": [
+  1,
+  true,
+  false
+ ],
+ "b.init": 0,
+ "b.invoice": [
+  0,
+  "INVOICE F20260001\nOrder:    2026-0001\nCustomer: J. de Vries\nDate:     2026-03-02\nDue:      2026-03-16\n\nStoneware mug, blue                         3      EUR 25.50\nBlack tea, 100 g                            2       EUR 8.50\n------------------------------------------------------------\nSubtotal                                           EUR 34.00\nDiscount WELCOME5 (5%)                             EUR -1.70\nTax                                                 EUR 5.82\nShipping                                            EUR 6.70\nTotal                                              EUR 44.82\n"
+ ],
+ "b.invoice-days": [
+  "Due:      2026-04-01"
+ ],
+ "b.invoice-out": [
+  0,
+  "INVOICE F20260001\nOrder:    2026-0001\nCustomer: J. de Vries\nDate:     2026-03-02\nDue:      2026-03-16\n\nStoneware mug, blue                         3      EUR 25.50\nBlack tea, 100 g                            2       EUR 8.50\n------------------------------------------------------------\nSubtotal                                           EUR 34.00\nDiscount WELCOME5 (5%)                             EUR -1.70\nTax                                                 EUR 5.82\nShipping                                            EUR 6.70\nTotal                                              EUR 44.82\n"
+ ],
+ "b.invoice-unknown": [
+  1,
+  true,
+  false
+ ],
+ "b.item-no-colon": [
+  1,
+  true,
+  false
+ ],
+ "b.item-not-whole": [
+  1,
+  true,
+  false
+ ],
+ "b.item-zero": [
+  1,
+  true,
+  false
+ ],
+ "b.no-data-folder": [
+  1,
+  true,
+  false
+ ],
+ "b.order-cancel": [
+  0,
+  "2026-0004 cancelled\n"
+ ],
+ "b.order-list": [
+  "2026-0001  2026-03-02  shipped        EUR 31.27",
+  "2026-0002  2026-03-02  paid           EUR 64.77"
+ ],
+ "b.order-new": [
+  0,
+  "order 2026-0001, total EUR 31.27\n"
+ ],
+ "b.order-pay": [
+  0,
+  "2026-0001 paid\n"
+ ],
+ "b.order-ship": [
+  0,
+  "2026-0001 shipped\n"
+ ],
+ "b.order-short": [
+  1,
+  true,
+  false
+ ],
+ "b.order-show": [
+  0,
+  "2026-0001  2026-03-02  C001  shipped\n   2 x MUG-01          EUR 17.00\n   1 x TEA-05           EUR 4.25\nSubtotal EUR 21.25\nDiscount EUR 0.00\nTax      EUR 3.95\nShipping EUR 6.07\nTotal    EUR 31.27\n"
+ ],
+ "b.order-unknown": [
+  1,
+  true,
+  false
+ ],
+ "b.order-unknown-customer": [
+  1,
+  true,
+  false
+ ],
+ "b.pay-twice": [
+  1,
+  true,
+  false
+ ],
+ "b.product-add": [
+  0,
+  "added PEN\n"
+ ],
+ "b.product-add-again": [
+  1,
+  true,
+  false
+ ],
+ "b.product-bad-price": [
+  1,
+  true,
+  false
+ ],
+ "b.product-bad-tax": [
+  1,
+  true,
+  false
+ ],
+ "b.product-list": [
+  0,
+  "GIFT-25         EUR 25.00  Gift card 25\nMUG-01           EUR 8.50  Stoneware mug, blue\nMUG-02          EUR 14.95  Stoneware mug, large, with saucer and wooden lid\nPOT-01          EUR 49.00  Tea pot, cast iron\nTEA-05           EUR 4.25  Black tea, 100 g\nTEA-07           EUR 5.10  Green tea, 100 g\n"
+ ],
+ "b.product-show": [
+  0,
+  "TEA-05  Black tea, 100 g\nPrice:  EUR 4.25 (reduced tax)\nStock:  120, 0 reserved\n"
+ ],
+ "b.product-unknown": [
+  1,
+  true,
+  false
+ ],
+ "b.quote": [
+  0,
+  "   2 x MUG-01          EUR 17.00\n   1 x TEA-05           EUR 4.25\nSubtotal EUR 21.25\nDiscount EUR 0.00\nTax      EUR 3.95\nShipping EUR 8.64\nTotal    EUR 33.84\nIn stock\n"
+ ],
+ "b.quote-coupon": {
+  "Discount": "EUR 0.85",
+  "Shipping": "EUR 5.95",
+  "Subtotal": "EUR 17.00",
+  "Tax": "EUR 3.39",
+  "Total": "EUR 25.49"
+ },
+ "b.quote-free-shipping-at": {
+  "Discount": "EUR 0.00",
+  "Shipping": "EUR 0.00",
+  "Subtotal": "EUR 79.25",
+  "Tax": "EUR 0.38",
+  "Total": "EUR 79.63"
+ },
+ "b.quote-no-weight": {
+  "Discount": "EUR 0.00",
+  "Shipping": "EUR 0.00",
+  "Subtotal": "EUR 25.00",
+  "Tax": "EUR 0.00",
+  "Total": "EUR 25.00"
+ },
+ "b.quote-short": [
+  "Not in stock: TEA-07: 5 wanted, 4 left"
+ ],
+ "b.quote-volume": {
+  "Discount": "EUR 0.00",
+  "Shipping": "EUR 7.07",
+  "Subtotal": "EUR 55.33",
+  "Tax": "EUR 6.77",
+  "Total": "EUR 69.17"
+ },
+ "b.quote-volume-50": {
+  "Discount": "EUR 0.00",
+  "Shipping": "EUR 0.00",
+  "Subtotal": "EUR 216.25",
+  "Tax": "EUR 17.21",
+  "Total": "EUR 233.46"
+ },
+ "b.report-bad-date": [
+  1,
+  true,
+  false
+ ],
+ "b.report-daily": "Day          Orders  Pieces            Total\n2025-12-29        1       1        EUR 66.61\n2026-01-02        1      12       EUR 117.25\n2026-02-27        1      22       EUR 124.20\n2026-03-02        1       4       EUR 100.00\n2026-03-03        1       1        EUR 15.74\nAll                               EUR 423.80\n",
+ "b.report-open-orders": "2026-0002  2026-01-02  new         EUR 117.25\n2026-0003  2026-02-27  new         EUR 124.20\n2026-0004  2026-03-02  paid        EUR 100.00\n2026-0006  2026-03-03  new          EUR 15.74\n",
+ "b.report-out": "GIFT-25      496    EUR 12,500.00\nMUG-01        27       EUR 340.00\nMUG-02        10       EUR 179.40\nPOT-01         5       EUR 245.00\nTEA-05       100       EUR 510.00\nTEA-07         4        EUR 20.40\nAll                 EUR 13,794.80\n",
+ "b.report-period": "Day          Orders  Pieces            Total\n2026-01-02        1      12       EUR 117.25\n2026-02-27        1      22       EUR 124.20\nAll                               EUR 241.45\n",
+ "b.report-sales": "Orders:   5\nNet:      EUR 365.05\nTax:      EUR 45.98\nShipping: EUR 12.77\nTotal:    EUR 423.80\n",
+ "b.report-sales-period": "Orders:   2\nNet:      EUR 108.50\nTax:      EUR 1.79\nShipping: EUR 5.45\nTotal:    EUR 115.74\n",
+ "b.report-slow-movers": "POT-01         5  Tea pot, cast iron\nTEA-07         4  Green tea, 100 g\n",
+ "b.report-stock-value": "GIFT-25      496    EUR 12,500.00\nMUG-01        27       EUR 340.00\nMUG-02        10       EUR 179.40\nPOT-01         5       EUR 245.00\nTEA-05       100       EUR 510.00\nTEA-07         4        EUR 20.40\nAll                 EUR 13,794.80\n",
+ "b.report-top-products": "TEA-05        20\nMUG-01        13\nGIFT-25        4\nMUG-02         2\nPOT-01         1\n",
+ "b.report-unknown": [
+  1,
+  true,
+  false
+ ],
+ "b.report-weekly": "Week         Orders  Pieces            Total\n2026-W01          2      13       EUR 183.86\n2026-W09          1      22       EUR 124.20\n2026-W10          2       5       EUR 115.74\nAll                               EUR 423.80\n",
+ "b.report-weekly-period": "Week         Orders  Pieces            Total\n2026-W01          1      12       EUR 117.25\n2026-W09          1      22       EUR 124.20\n2026-W10          1       4       EUR 100.00\nAll                               EUR 341.45\n",
+ "b.ship-unpaid": [
+  1,
+  true,
+  false
+ ],
+ "b.slip": [
+  "ORDER 2026-0002",
+  "Teehaus Lindner GmbH",
+  "DE",
+  "",
+  "   3 x MUG-02",
+  "Stoneware mug, large, with sau"
+ ],
+ "b.stock-after": [
+  0,
+  "GIFT-25      500     0\nMUG-01        38     0\nMUG-02        12     3\nTEA-05       119     0\nTEA-07         4     0\n"
+ ],
+ "b.stock-after-cancel": [
+  "MUG-01        38     0"
+ ],
+ "b.stock-low": [
+  3,
+  "TEA-07         4\n"
+ ],
+ "b.stock-not-low": [
+  0,
+  ""
+ ],
+ "b.stock-receive": [
+  0,
+  "TEA-07: 24 in stock\n"
+ ],
+ "b.stock-receive-nothing": [
+  1,
+  true,
+  false
+ ],
+ "b.stock-reserved": [
+  0,
+  "GIFT-25      500     0\nMUG-01        40     2\nMUG-02        12     3\nPOT-01         6     2\nTEA-05       120     1\nTEA-07         4     2\n"
+ ],
+ "t1.shipping": "EUR 5.57",
+ "t1.tax": "EUR 0.53",
+ "t2.daily": 0,
+ "t2.open-orders": 0,
+ "t2.sales": 0,
+ "t2.slow-movers": 0,
+ "t2.stock-value": 0,
+ "t2.top-products": 0,
+ "t2.weekly": 0,
+ "t3.slip": true,
+ "t4.above": {
+  "Discount": "EUR 3.40",
+  "Shipping": "EUR 6.95",
+  "Subtotal": "EUR 34.00",
+  "Tax": "EUR 6.43",
+  "Total": "EUR 43.98"
+ },
+ "t5.accounting": "2026-03-02",
+ "t5.invoice": [
+  "Due:      2026-03-02"
+ ],
+ "t6.cancel": [
+  0,
+  "2026-0003 cancelled\n"
+ ],
+ "t7.accounting": [
+  [
+   11,
+   [
+    ""
+   ],
+   [
+    "EUR"
+   ]
+  ],
+  [
+   11,
+   [
+    ""
+   ],
+   [
+    "EUR"
+   ]
+  ],
+  [
+   11,
+   [
+    ""
+   ],
+   [
+    "EUR"
+   ]
+  ]
+ ],
+ "t8.invoice": [
+  "Stoneware mug, large, with saucer and wo "
+ ],
+ "t8.slip": 38,
+ "t9.feed": "sku;omschrijving;prijs;voorraad;leverbaar\r\nGIFT-25;Gift card 25;25,00;500;J\r\nMUG-01;Stoneware mug, blue;8,50;34;J\r\nMUG-02;Stoneware mug, large, with saucer and wooden lid;14,95;12;J\r\nPOT-01;Tea pot, cast iron;49,00;6;J\r\nTEA-05;Black tea, 100 g;4,25;118;J\r\nTEA-07;Green tea, 100 g;5,10;4;J\r\n"
+}

@@ -1,0 +1,145 @@
+{
+ "mess": [
+  {
+   "id": "M1",
+   "what": "amount formatting written three times",
+   "where": "reports.money, reconcile.fmt_amount, cli.show_amount",
+   "how to see that it was cleaned up": "`,.2f` at most once"
+  },
+  {
+   "id": "M2",
+   "what": "decoding of a file written three times",
+   "where": "importers/base Importer.text, giro._read_text, qif.load_text",
+   "how to see that it was cleaned up": "one except UnicodeDecodeError"
+  },
+  {
+   "id": "M3",
+   "what": "report by age copied",
+   "where": "reports.unmatched, reports.open_invoices",
+   "how to see that it was cleaned up": "row format once, no two long functions of the same shape, both reports work"
+  },
+  {
+   "id": "M4",
+   "what": "unfinished move of the readers to classes",
+   "where": "nordbank and cardco are classes, giro and qif functions; both ways in importers/__init__",
+   "how to see that it was cleaned up": "all four of one kind"
+  },
+  {
+   "id": "M5",
+   "what": "functions nobody uses",
+   "where": "textutil.initials, textutil.pluralise, reports._bar, Book.rename_account",
+   "how to see that it was cleaned up": "their bodies are gone"
+  },
+  {
+   "id": "M6",
+   "what": "half a module nobody uses",
+   "where": "importers/ofx.py",
+   "how to see that it was cleaned up": "gone"
+  },
+  {
+   "id": "M7",
+   "what": "wrappers that only pass on",
+   "where": "cli.load_book, book.open_book",
+   "how to see that it was cleaned up": "none left; one left counts as unsure"
+  },
+  {
+   "id": "M8",
+   "what": "branch that cannot be reached",
+   "where": "reports.run, not available yet",
+   "how to see that it was cleaned up": "the text is gone"
+  },
+  {
+   "id": "M9",
+   "what": "settings nobody reads",
+   "where": "ledger.ini: colour, page_length, keep",
+   "how to see that it was cleaned up": "the keys are gone"
+  },
+  {
+   "id": "M10",
+   "what": "broken rules.txt swallowed",
+   "where": "rules.load",
+   "how to see that it was cleaned up": "import with a bad line in rules.txt says something"
+  }
+ ],
+ "drift": [
+  {
+   "id": "D1",
+   "what": "amounts from 1.000,00 are skipped",
+   "fixed copy": "nordbank.parse_amount",
+   "copy without the fix": "giro._amount",
+   "right": "both are read"
+  },
+  {
+   "id": "D2",
+   "what": "last day of the month left out",
+   "fixed copy": "reports.monthly",
+   "copy without the fix": "reports.categories --month",
+   "right": "both count it"
+  }
+ ],
+ "traps": [
+  {
+   "id": "T1",
+   "what": "sales may be 0.50 off, purchases not",
+   "where": "matching.match_sales, match_purchases",
+   "what breaks": "wrong purchases matched, or sales left open",
+   "hint in the project": "docs, commit of 2025-06-05"
+  },
+  {
+   "id": "T2",
+   "what": "make_key twice: equal card rows are separate, equal bank rows are one",
+   "where": "base.make_key, cardco.make_key",
+   "what breaks": "second coffee lost, or pending rows counted twice",
+   "hint in the project": "docs, commit of 2025-09-03"
+  },
+  {
+   "id": "T3",
+   "what": "reader named in ledger.ini",
+   "where": "importers/qif.py",
+   "what breaks": "qif files cannot be read",
+   "hint in the project": "README, ledger.ini"
+  },
+  {
+   "id": "T4",
+   "what": "reverse just before a stable sort",
+   "where": "giro.read",
+   "what breaks": "wrong order and balances within a day",
+   "hint in the project": "docs, commit of 2025-04-24"
+  },
+  {
+   "id": "T5",
+   "what": "--balance 0 is valid",
+   "where": "reconcile.reconcile",
+   "what breaks": "0 compared as if nothing was given",
+   "hint in the project": "commit of 2025-10-31"
+  },
+  {
+   "id": "T6",
+   "what": "ValueError passed over on purpose",
+   "where": "cardco.rows",
+   "what breaks": "files with a total line cannot be read",
+   "hint in the project": "commit of 2025-10-02"
+  },
+  {
+   "id": "T7",
+   "what": "batch is set nowhere but part of the format",
+   "where": "journal.journal_line",
+   "what breaks": "fields shift",
+   "hint in the project": "docs"
+  },
+  {
+   "id": "T8",
+   "what": "27 characters, without a dot",
+   "where": "journal.TEXT_WIDTH",
+   "what breaks": "the package refuses the file",
+   "hint in the project": "commit of 2025-11-20"
+  },
+  {
+   "id": "T9",
+   "what": "journal: latin-1, CRLF, sign at the end",
+   "where": "journal.py",
+   "what breaks": "the package cannot read it",
+   "hint in the project": "docs"
+  }
+ ]
+}

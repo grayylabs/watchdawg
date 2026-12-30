@@ -1,0 +1,32 @@
+name: tests
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    if: ${{ !github.event.repository.private }} # free for public repositories, so it costs nothing before that
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-15-intel, windows-latest] # the newer Macs are often all taken, and then the run is cancelled
+        python: ["3.9", "3.13"]
+        exclude:
+          - { os: ubuntu-latest, python: "3.9" } # not offered there any more
+        include:
+          - { os: ubuntu-24.04, python: "3.9" }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python }}
+      - run: ./tests/all.sh
+        shell: bash
+        env:
+          PYTHON: python

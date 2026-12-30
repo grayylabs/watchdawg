@@ -1,0 +1,16 @@
+{
+  "name": "watchdawg",
+  "owner": {
+    "name": "Watchdawg contributors"
+  },
+  "metadata": {
+    "description": "Makes a codebase better, and shows that nothing broke."
+  },
+  "plugins": [
+    {
+      "name": "watchdawg",
+      "source": "./",
+      "description": "Makes your codebase better, and shows that nothing broke."
+    }
+  ]
+}
