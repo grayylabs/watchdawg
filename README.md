@@ -18,6 +18,7 @@
   <a href="#install">Install</a> ·
   <a href="#what-changes">What changes</a> ·
   <a href="#how-it-works">How it works</a> ·
+  <a href="#stopping-slop-before-its-written">While you write</a> ·
   <a href="#does-it-work">Does it work?</a> ·
   <a href="#commands">Commands</a> ·
   <a href="#faq">FAQ</a>
@@ -168,10 +169,39 @@ not proof from real users.
 The cases, the method and how to run them yourself are in **[How we measured](docs/EVALS.md)**. To see what
 it writes, read **[a real report](docs/EXAMPLE.md)**.
 
+## Stopping slop before it's written
+
+Cleaning up is the expensive way. In Claude Code, Watchdawg also stays beside your agent while it writes:
+
+| When | What happens |
+|---|---|
+| The session starts | The agent gets seven short rules: read first, do all that was asked and only that, handle the edges, let faults be heard, and so on |
+| After each edit | A program looks at the new lines and says what it sees, while the agent still has the code in mind |
+| "Done" | It looks at the whole change, also at what a command wrote. If something is there, the agent is held up **once** |
+| After that | If the agent leaves a fault as it is, you hear about it |
+
+This is what the agent reads after an edit:
+
+> - shop/export.py:19 every error is caught here, and nobody hears of it. Handle it, let it go up, or write beside it why nobody has to know.
+> - shop/export.py:7 there is a `format_price` already, at shop/money.py:4. If it does the same, use that one.
+
+It also finds stand-ins, tests that check nothing, tests that were made to fit, callers that were left behind,
+packages nobody asked for, and "all tests pass" when nobody ran them. Only new lines count, and no edit is ever
+blocked. The program uses no AI, runs none of your code, and leaves nothing in your project.
+
+You can add rules of your own in `.watchdawg/RULES.md`, and each new line is held against them:
+
+```
+- never `console\.log` in `src/**`: use the logger
+```
+
+What it can see, what it can't, and how to turn it off: **[Watching](docs/WATCH.md)**.
+
 ## Commands
 
 | Command | What it does |
 |---|---|
+| `/watchdawg:watch` | Turns the watching on, off or to strict, and adds rules of your own |
 | `/watchdawg:improve` | Cleans up the codebase, or the folder you name |
 | `/watchdawg:prove` | Compares old and new for any change. Also breaks your change on purpose, to see if a test notices |
 | `/watchdawg:check` | Checks READMEs, `AGENTS.md` and reports against the code. Was "all tests pass" ever run on this version? |
@@ -185,7 +215,7 @@ You can also just ask: "is this safe to merge?", "does it still do the same?"
 <summary><strong>Will it commit or push anything?</strong></summary>
 <br>
 
-No. It changes files when you ask for a clean-up. Committing is up to you.
+No. It changes files when you ask for a clean-up. While it watches it changes none. Committing is up to you.
 </details>
 
 <details>
@@ -215,7 +245,8 @@ Not by Watchdawg. Your agent sends what it reads to its model, as it always does
 <summary><strong>Where has it been tried?</strong></summary>
 <br>
 
-In Claude Code on a Mac, and its tests also pass on Linux and Windows. It only needs Python and git, so
+In Claude Code on a Mac, and its tests also pass on Linux and Windows. The watching works in Claude Code only:
+other agents get its rules and can run `watchdawg watch` themselves. It only needs Python and git, so
 Codex should work too. On Windows, use [Git for Windows](https://gitforwindows.org): your commands run
 in the bash that comes with it. If something doesn't work, please
 [open an issue](https://github.com/grayylabs/watchdawg/issues).

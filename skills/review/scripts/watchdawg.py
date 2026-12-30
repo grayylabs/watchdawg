@@ -8,6 +8,7 @@
   watchdawg.py cover NAME:CODES a reader has answered with the codes that stand in the task: list what nobody has read
   watchdawg.py prove same       do the old and the new version still do the same? Runs both
   watchdawg.py prove guards     would the tests notice if this change were wrong? Breaks it to see
+  watchdawg.py watch            look for slop in the lines that are new. Hooks do the same while an agent writes
   watchdawg.py gate [REPORT]    does the verdict belong to what is here now, and has every finding its case?
 
 Everything is kept in .watchdawg/run/, which git ignores.
@@ -124,23 +125,25 @@ def program(name):
 class Repo:
     """Only reads. Objects that git has to write go into our own folder, so nothing is left behind in yours."""
 
-    def __init__(self, fresh=False):
+    def __init__(self, fresh=False, home=None, wait=None):
+        """home: a folder outside of the project for what has to be written, when nothing may be left in it. wait: seconds for one call of git."""
         git, path = program("git")
-        self.bash, self.seen, self.asked, self.off = None, {}, set(), set()  # differences between two versions never change, so each is asked for once
+        self.wait, self.bash, self.seen, self.asked, self.off = wait, None, {}, set(), set()  # differences between two versions never change, so each is asked for once
         self.root, self.env = Path.cwd(), dict(os.environ, PATH=path, LC_ALL="C", GIT_OPTIONAL_LOCKS="0", GIT_NO_LAZY_FETCH="1", GIT_ALLOW_PROTOCOL="none")
         # Every call gets these. No hook and no file watcher runs, because a change can bring one along, and no setting of yours changes what a difference looks like.
         self.start = [git, "-c", f"core.hooksPath={os.devnull}", "-c", "core.fsmonitor=false", "-c", "core.splitIndex=false", "-c", "core.safecrlf=false",
                       "-c", "core.quotePath=false", "-c", "diff.suppressBlankEmpty=false", "-c", "log.showSignature=false"]
         self.sub, self.lock = self.git("rev-parse", "--show-prefix", name=True).rstrip("/"), None
         self.root = Path(self.git("rev-parse", "--show-toplevel", name=True))
-        self.run = self.root / ".watchdawg" / "run"
-        for place in (self.run.parent, self.run, self.run.parent / "reviews"):
-            if place.is_symlink() or place.exists() and not place.is_dir():
-                die(f"{place} is a link or a file, and Watchdawg writes only into a folder of its own. Take it away first")
-        brought = next((x for x in self.git("ls-files", "-z", "--", ":(top,icase).watchdawg").split("\0") if x and in_our_place(x)), None)
-        if brought:
-            place = "/".join(brought.split("/")[:2])
-            die(f"this branch brings its own {shown(place)}, and with that a change could vouch for itself. Take it out, from the disk too: git rm -r -f {shlex.quote(':/' + place)}")
+        self.run = home or self.root / ".watchdawg" / "run"
+        if not home:
+            for place in (self.run.parent, self.run, self.run.parent / "reviews"):
+                if place.is_symlink() or place.exists() and not place.is_dir():
+                    die(f"{place} is a link or a file, and Watchdawg writes only into a folder of its own. Take it away first")
+            brought = next((x for x in self.git("ls-files", "-z", "--", ":(top,icase).watchdawg").split("\0") if x and in_our_place(x)), None)
+            if brought:
+                place = "/".join(brought.split("/")[:2])
+                die(f"this branch brings its own {shown(place)}, and with that a change could vouch for itself. Take it out, from the disk too: git rm -r -f {shlex.quote(':/' + place)}")
         self.run.mkdir(parents=True, exist_ok=True)
         if fcntl:  # two may run at once, for example when two readers have answered: then the second one waits, and sees what the first one wrote
             with contextlib.suppress(OSError):  # some network disks can't do that
@@ -152,7 +155,7 @@ class Repo:
         objects = (self.root / self.git("rev-parse", "--git-path", "objects", name=True)).resolve().as_posix()
         self.env["GIT_ALTERNATE_OBJECT_DIRECTORIES"] = json.dumps(objects, ensure_ascii=False) if os.pathsep in objects else objects
         self.books = None if fresh else self.load()
-        self.store(self.books and self.books["objects"])
+        self.store("objects" if home else self.books and self.books["objects"])
         # Your settings can name filters that git runs on every file it stores. Git LFS and git-crypt go on running. Any other could start something that the change brings.
         for setting in self.filters("."):
             key, _, command = setting.partition("\n")
@@ -251,7 +254,7 @@ class Repo:
             "/" not in word or os.path.isabs(word) and self.root not in (*Path(os.path.normpath(word)).parents, *Path(word).resolve().parents))
 
     def git(self, *args, check=True, env=None, name=False, given=""):
-        done = subprocess.run([*self.start, *args], input=os.fsencode(given), capture_output=True, cwd=self.root, env=env or self.env)
+        done = subprocess.run([*self.start, *args], input=os.fsencode(given), capture_output=True, cwd=self.root, env=env or self.env, timeout=self.wait)
         if done.returncode == 0:
             return os.fsdecode(done.stdout).rstrip("\r\n") if name else done.stdout.decode("utf-8", "replace")
         if check:
@@ -1230,6 +1233,11 @@ def check(repo, args):
     return facts.check(repo, args)
 
 
+def watch(repo, args):
+    import watch as eyes
+    return eyes.by_hand(repo, args)
+
+
 def remember(repo, args):
     import facts
     return facts.run(repo, args)
@@ -1281,6 +1289,9 @@ def main():
     p.add_argument("--old", metavar="REF", help="without FILE: the code that changed since then (default: the last commit)")
     p.add_argument("--all", action="store_true", help="without FILE: all code, not only what changed")
     p.set_defaults(run=check)
+    p = sub.add_parser("watch", help="look for slop in the lines that are new: swallowed errors, stand-ins, tests that check nothing, code that exists already. Exit code 1: something there hides a fault")
+    p.add_argument("--old", metavar="REF", help="what to compare with (default: the last commit)")
+    p.set_defaults(run=watch)
     p = sub.add_parser("run", help="run a command here and remember how it ended, and for which version of the code")
     p.add_argument("run_", metavar="CMD")
     p.set_defaults(run=remember)

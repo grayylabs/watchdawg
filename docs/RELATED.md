@@ -16,7 +16,16 @@ We looked at these in December 2026. If something here is out of date, please te
 - [hamelsmu/claude-review-loop](https://github.com/hamelsmu/claude-review-loop): when Claude thinks it is done, Codex reviews the work before Claude may stop. Take it if you want that to happen by itself, every time.
 - [tumf/review-gauntlet](https://github.com/tumf/review-gauntlet): makes a table of every file against every rule and isn't done until each field has been checked. Take it if you have to show for each rule who checked it where.
 
-**Slop**
+**Slop, while it is being written**
+
+- [ponytail](https://github.com/DietrichGebert/ponytail): the best known one. A prompt that makes the agent look for what exists already and write the least that works. An [independent benchmark](https://github.com/Deepusleepy/ponytail-benchmark) found 44% less code with the same tests passing, and weaker handling of edge cases that nobody had mentioned. That's why Watchdawg's rules name the edges, and why it doesn't leave it at a prompt. The two overlap, so use one of them.
+- [andrej-karpathy-skills](https://github.com/multica-ai/andrej-karpathy-skills): four rules in one file. Think first, keep it simple, touch only what you must, define when it's done.
+- [Canny](https://github.com/qkal/Canny): the closest to `watch`. It keeps a ledger of what the agent ran and doesn't let it finish on a claim. It looks at what was run, Watchdawg also at what was written.
+- [tdd-guard](https://github.com/nizos/tdd-guard) and its successor [Probity](https://github.com/nizos/probity): block an edit that comes without a failing test. Take it if you want test-first, every time.
+- [Deslop](https://github.com/Nimblesite/Deslop): finds copies by their syntax, also live in the editor, and an agent can ask it before it writes.
+- [guard-skills](https://github.com/amElnagdy/guard-skills): checklists for code, tests and documents, to run on a change when it's finished.
+
+**Slop, afterwards**
 
 - [desloppify](https://github.com/peteromallet/desloppify): scans a codebase, gives it a score and works through a list with your agent.
 - [deslop-please](https://github.com/deterministic-machines/deslop-please): a linter for how modules are cut.
@@ -41,7 +50,8 @@ We looked at these in December 2026. If something here is out of date, please te
 - Taking decisions only from before the change, so that a change can't excuse itself: [cloudflare/security-audit-skill](https://github.com/cloudflare/security-audit-skill).
 - Comparing with a plain request, and on code without faults too: [MatrixFounder/Agentic-development](https://github.com/MatrixFounder/Agentic-development/blob/1918af6795540c00cbe812ad4c57be5f85e6fa33/docs/reviews/ab-experiment-075.md) did it for whole files.
 - Running the old version twice before comparing, so that chance isn't taken for a difference: [perspica](https://github.com/sshah03/perspica).
-- Facts may stop you, opinions only advise: [Canny](https://github.com/qkal/Canny).
+- Facts may stop you, opinions only advise, and "done" needs a run after the last change: [Canny](https://github.com/qkal/Canny).
+- Rules at the start of every session, and again for each helper: [ponytail](https://github.com/DietrichGebert/ponytail).
 - Asking of a check whether it can ever say no: [zanadir](https://github.com/MustacheCase/zanadir). Asking after a fault which check should have caught it: [procoder](https://github.com/azrtydxb/procoder).
 - The list "looks wrong and is right" in the report of a clean-up: [tech-debt-skill](https://github.com/ksimback/tech-debt-skill).
 - A second reader from another maker: [codex-plugin-cc](https://github.com/openai/codex-plugin-cc) and [claude-review-loop](https://github.com/hamelsmu/claude-review-loop).
