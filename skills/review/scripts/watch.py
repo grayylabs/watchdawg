@@ -463,7 +463,7 @@ def next_steps(data, left, names, lines):
         out.append({"text": f"This change touches {' and '.join(risky)}" if risky else f"{count(lines, 'new line')} in {count(len(names), 'file')}", "button": "Review", "command": "watchdawg:review"})
     if code and lines >= 20 and CLEANS.search("\n".join(data["asked"])):
         out.append({"text": "Cleaned up, but not compared with how it worked before", "button": "Prove", "command": "watchdawg:prove"})
-    # A row is still here at the end of a turn only if the program began that turn, and not the user (on_prompt)
+    # A row is still here at the end of a turn only if nobody wrote anything: the program began that turn (on_prompt)
     waiting = [x for x in [data["row"], *data["later"]] if x and ("command" in x or not names)]
     return out + [x for x in waiting if "command" not in x or x["command"] not in [y.get("command") for y in out]]
 
