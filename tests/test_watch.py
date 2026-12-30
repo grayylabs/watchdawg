@@ -23,11 +23,11 @@ class Session(Project):
         super().setUp()
         self.temp = Path(self.tmp.name) / "temp"
         self.temp.mkdir()
-        self.level = "on"
+        self.level, self.start = "on", str(self.root)
 
     def hook(self, name, **more):
         event = dict({"session_id": "s1", "cwd": str(self.root), "hook_event_name": name}, **more)
-        env = dict(os.environ, **ALONE, TMPDIR=str(self.temp), TEMP=str(self.temp), TMP=str(self.temp), CLAUDE_PLUGIN_OPTION_WATCH=self.level, WATCHDAWG_DEBUG="1")
+        env = dict(os.environ, **ALONE, TMPDIR=str(self.temp), TEMP=str(self.temp), TMP=str(self.temp), CLAUDE_PLUGIN_OPTION_WATCH=self.level, CLAUDE_PROJECT_DIR=self.start, WATCHDAWG_DEBUG="1")
         done = subprocess.run([sys.executable, "-B", str(HOOK)], input=json.dumps(event).encode(), capture_output=True, env=env, cwd=str(self.root))
         self.assertEqual(done.returncode, 0, done.stderr.decode())
         return json.loads(done.stdout) if done.stdout.strip() else {}
@@ -281,6 +281,41 @@ class NoGit(Session):
         self.edit_in(self.plain, "pay.py")
         self.assertEqual(self.stop(), {})
 
+    def test_old_code_is_not_taken_for_new_when_the_beginning_was_missed(self):
+        self.write_plain("old.py")
+        self.hook("PostToolUse", tool_name="Bash", tool_input={"command": "ls"}, tool_response={"stdout": ""}, cwd=str(self.plain))
+        self.assertEqual(self.stop(), {})
+
+    def test_off_in_the_folder_is_silent_too(self):
+        (self.plain / ".watchdawg").mkdir()
+        (self.plain / ".watchdawg/RULES.md").write_text("Watch: off\n")
+        self.edit_in(self.plain, "pay.py")
+        self.assertEqual(self.stop(), {})
+
+    def test_a_folder_that_got_its_git_on_the_way(self):
+        self.edit_in(self.plain, "pay.py")
+        subprocess.run(["git", "init", "-q"], cwd=self.plain, check=True)
+        self.assertEqual(self.stop(), {})
+
+    def command_in(self, folder, command, act):
+        given = {"tool_name": "Bash", "tool_input": {"command": command}, "cwd": str(folder)}
+        self.hook("PreToolUse", **given)
+        act()
+        self.hook("PostToolUse", tool_response={"stdout": ""}, **given)
+
+    def test_code_that_a_command_wrote(self):
+        self.write_plain("old.py")
+        os.utime(self.plain / "old.py", (1, 1))
+        self.command_in(self.plain, "ls old.py", lambda: None)
+        self.command_in(self.plain, "echo hi > notes.txt", lambda: (self.plain / "notes.txt").write_text("hi"))
+        self.assertEqual(self.stop(), {})
+        (self.plain / "src").mkdir()
+        self.command_in(self.plain, "cat >src/pay.py <<'EOF'\nit's\nEOF", lambda: self.write_plain("src/pay.py"))
+        self.assertIn("plain isn't under git", self.stop()["systemMessage"])
+
+    def write_plain(self, name):
+        (self.plain / name).write_text(BAD)
+
 
 class Whole(Session):
     """What only the whole change shows."""
@@ -400,7 +435,7 @@ class Hooks(unittest.TestCase):
         import hosts
         for name, root in (("claude", "CLAUDE"), ("codex", ""), ("cursor", "CURSOR")):
             hooks = json.loads((ROOT / f"hooks/{name}.json").read_text())["hooks"]
-            self.assertEqual({hosts.EVENTS.get(x, x) for x in hooks}, set(watch.STEPS) - {"Row"} - ({"PostToolUseFailure"} if name == "codex" else set()))
+            self.assertEqual({hosts.EVENTS.get(x, x) for x in hooks}, set(watch.STEPS) - {"Row", "Hide"} - ({"PostToolUseFailure"} if name == "codex" else set()))
             for hook in (h for rows in hooks.values() for row in rows for h in row.get("hooks", [row])):
                 self.assertTrue((ROOT / re.search(rf"\$\{{{root}_?PLUGIN_ROOT\}}/([\w./]+)", hook["command"])[1]).is_file())
             self.assertEqual(json.loads((ROOT / f".{name}-plugin/plugin.json").read_text())["hooks"], ["./hooks/claude.json", "./hooks/claude-row.json"] if name == "claude" else f"./hooks/{name}.json")

@@ -306,16 +306,23 @@ def checks(test, functions, seen=()):
     return False
 
 
+def reasoned(text, code, plain, at, between=""):
+    """A comment at the end of this line gives the reason. Not one inside a string, nor one that belongs to something else on the line. between: what may stand before it."""
+    stop = text.find("\n", at) if "\n" in text[at:] else len(text)
+    m = re.search(r"//|/\*", plain[at:stop])
+    said = text[at + m.start():stop] if m else ""
+    return bool(m and re.fullmatch(rf"({between}|[\s;,)\]])*", code[at:at + m.start()]) and explained(said, [], 0)) and not re.match(r"\W*end\b", said, re.I)
+
+
 def braces(name, text, came, test, say):
-    code, line = blank(text, name), look.rows(text)
+    code, line, plain = blank(text, name), look.rows(text), blank(text, name, "s")
     inside = lambda a, b: came.intersection(range(line(a), line(b) + 1)) and not re.search(r"//|/\*", text[a:b])  # noqa: E731
     for m in re.finditer(r"\bcatch\s*(\([^(){}]*\)\s*)?\{\s*(return\b\s*(null|undefined|false|true|nil|-?\d+|\[\s*\]|\{\s*\}|[A-Z_\d]*(DEFAULT|FALLBACK|EMPTY|INITIAL)[A-Z_\d]*|(default|fallback|empty|initial)([A-Z]\w*)?)?\s*;?|continue;?)?\s*\}", code):
         asks = re.search(r"\b(true|false)\b", m.group()) and any(QUESTION.match(x) for x in re.findall(r"(?:function|const|let|bool\w*|func|fun|def|async|static|public|private)\s+([\w$]+)", code[max(0, m.start() - 600):m.start()])[-2:])
-        if inside(m.start(), m.end()) and not asks:
+        if inside(m.start(), m.end()) and not asks and not reasoned(text, code, plain, m.end()):
             say("swallowed", line(m.start()), "every error is caught here, and nobody hears of it")
     for m in re.finditer(r"\.catch\(\s*(?:\(?\w*\)?\s*=>\s*(?:\{\s*(?:return\b[^;{}]{0,12};?)?\s*\}|null|undefined|false|\[\s*\]|\(\{\s*\}\)|\"\"|(?:[A-Z_\d]*(?:DEFAULT|FALLBACK|EMPTY|INITIAL)[A-Z_\d]*|(?:default|fallback|empty|initial)(?:[A-Z]\w*)?))|noop)\s*\)", code):
-        beside = re.search(r"//.*|/\*.*", text[m.end():].split("\n")[0])
-        if inside(m.start(), m.end()) and not (beside and explained(beside[0], [], 0)):
+        if inside(m.start(), m.end()) and not reasoned(text, code, plain, m.end(), r"(\?\?|\|\||:)\s*([\w.'\"-]+|\{\s*\}|\[\s*\])"):
             say("swallowed", line(m.start()), "the error of this promise is dropped, and nobody hears of it")
     if test and re.search(SCRIPTS, name):
         cheat.scripts(name, text, came, say)

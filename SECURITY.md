@@ -27,9 +27,9 @@ model round. Watchdawg points such lines out, but it can't rule this out. What y
 allowed to do is decided by your agent's own settings.
 
 **While it watches, your requests lie in a temporary folder.** In Claude Code the hooks keep your last few
-requests, the names of the commands that ran tests or that you were asked about, and a copy of files that changed, in a folder that only your
-user can open (`watchdawg-<user id>` in the temporary folder). It goes when the session ends, and after seven
-days at the latest once you start another one. The hooks run nothing of the project. `Watch: off` ends them.
+requests, the names of the commands that ran tests or that you were asked about, a copy of files that changed, and
+which files still wait for a check or a review, in a folder that only your user can open (`watchdawg-<user id>` in
+the temporary folder). It goes when the session ends, and after seven days at the latest once you start another one. The hooks run nothing of the project. `Watch: off` ends them.
 
 **The row above the prompt speaks for you only when you press.** Its button starts a command of Watchdawg, or sends the
 agent a request in our words, with the names and lines of the files it's about. Nothing out of your code is quoted in it.

@@ -10,7 +10,7 @@ You can turn it off, see below.
 2. **Before the first step that can change something** Watchdawg notes how the project looks. Later only lines that are new count.
 3. **After each edit** it looks at the new lines of that file. Each point is named once.
 4. **When the agent says that it's done** it looks at everything that changed since your request, also at files that a command wrote. If something is there, the agent is held up once. It puts it right, or says why it stays.
-5. **If a fault is still there after that,** you get a line about it.
+5. **If a fault is still there after that,** or a new one came with the repair, you get a line about it.
 6. **If there is a next step worth taking,** it waits for you in [a row above the prompt](#the-row-above-the-prompt).
 
 Two more things happen on the way:
@@ -33,14 +33,18 @@ Watchdawg  This change touches money  [ Review ] [ Hide ]
 
 | It says | When | The button |
 |---|---|---|
-| 1 point left in pay.py | the agent was held up, and a fault is still there | **Fix** asks the agent to put it right, or to say why it stays |
+| 1 point left in pay.py | the agent was held up, and a fault is still there | **Fix** asks the agent to put it right, or to say why it stays. It names the places, 30 at most |
 | 3 files changed, and no check has passed since | the project has tests, or the agent said that they pass | **Run checks** |
-| This change touches money | 20 new lines or more, in sign-in, money, private data, a database and the like | **Review** starts `/watchdawg:review` |
+| This change touches money | 20 new lines or more in files for sign-in, money, private data, a database and the like. Texts don't count | **Review** starts `/watchdawg:review` |
 | 412 new lines in 9 files | 300 new lines or ten files | **Review** |
-| Cleaned up, but not compared with how it worked before | you asked for a clean-up | **Prove** starts `/watchdawg:prove` |
+| Cleaned up, but not compared with how it worked before | you asked for a clean-up, and 20 lines of code or more came or went | **Prove** starts `/watchdawg:prove` |
 
-It shows one step at a time, the most urgent first, and a review that had to wait comes after the next request. Each is
-offered once. With nothing to do there is no row, and nothing starts before you press.
+It shows one step at a time, the most urgent first, and a review or a proof that had to wait comes after the next request.
+Each is offered once: it goes when you press **Hide** or ask for something else. It also goes when it was done, or when its
+change was undone. If the change lies in another project than your session, the row names it ("This change touches
+money, in shop"). With nothing to do there is no row, and nothing starts before you press.
+
+What a button sends is not taken for words of yours: it allows no command that you would be asked about.
 
 It's there in Claude Code only. We tried it in the terminal, with version 2.1.353. In the desktop app nobody has looked at it yet.
 To turn it off, use the plugin's setting `row`.

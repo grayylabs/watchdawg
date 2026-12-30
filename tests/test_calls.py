@@ -77,6 +77,14 @@ class Pairs(unittest.TestCase):
                    ("a.py", "try:\n    go()\nexcept Exception:\n    log.debug('skipped')\n", "try:\n    go()\nexcept Exception:\n    log.warning('skipped')\n"),
                    ("a.py", "def load():\n    try:\n        return go()\n    except Exception:\n        return DEFAULTS\n", "def load():\n    try:\n        return go()\n    except FileNotFoundError:\n        return DEFAULTS\n"),
                    ("a.ts", "// load the settings of the user\nconst x = go().catch(() => null); // load\n", "const x = go().catch(() => null); // without a network, the page shows what it had\n"),
+                   ("a.ts", 'go().catch(() => null); load("https://example.com/get all of it");\n', "const x = go().catch(() => null) ?? 1; // without a network, the page shows what it had\n"),
+                   ("a.ts", 'go().catch(() => null); b("x // no comment at all, only text");\n', "try { go(); } catch {} // without a network, the page shows what it had\n"),
+                   ("a.ts", "go().catch(() => null); b(); // sort the rows by name\n", "try {\n  go();\n} catch {\n} // the file may be gone already\n"),
+                   ("a.ts", "if (isNew) { try { go(); } catch {} } // only when the user is new\n", "const x = go().catch(() => null) : null; // without a network, the page shows what it had\n"),
+                   ("a.ts", "try {\n  go();\n} catch {\n} // end of the load function\n", "f(\n  go().catch(() => null), // without a network, the page shows what it had\n);\n"),
+                   ("a.ts", "f(go().catch(() => null), b()); // sort the rows by name\n", "f(go().catch(() => null)); // without a network, the page shows what it had\n"),
+                   ("a.ts", "go().catch(() => null).then(sort); // sort the rows by name\n", "const x = go().catch(() => null) || {}; // without a network, the page shows what it had\n"),
+                   ("a.ts", "try { go(); } catch {} b(); // sort the rows by name\n", "go().catch(() => null) /* the file may be gone already */;\n"),
                    ("a.ts", "const x = go().catch(() => DEFAULTS);\n", "// without a network, the page shows what it had before\nconst x = go().catch((e) => show(e));\n"))
 
     def test_checks_that_are_switched_off_without_a_reason(self):
