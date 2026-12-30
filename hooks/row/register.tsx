@@ -22,6 +22,11 @@ const ask = async ($: EngineInterface): Promise<Row | null> => {
 export const register: Register = (on, options) => {
   if (options.row === false) return
 
+  on('turn.start', async ($, e, next) => {
+    if (!e.agentId) await update($, row, () => null)
+    return next(e)
+  })
+
   on('turn.complete', async ($, e, next) => {
     const done = await next(e)
     if (!e.agentId) {
@@ -38,7 +43,8 @@ export const register: Register = (on, options) => {
 
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     const now = await read($, row)
-    if (!now || e.props.hasSurvey || e.props.isWorking || e.props.view.agentId) return next(e)
+    // Not every app sends all that the types promise, and a fault in here would only make the row vanish. So it relies on nothing
+    if (!now || e.props?.hasSurvey || e.props?.view?.agentId) return next(e)
 
     const { Box, Button, Text } = $.ui.resolve(e)
     const hide = () => update($, row, () => null)

@@ -19,6 +19,7 @@ const engine = (on: On, says: string) => {
   const calls: string[][] = []
   on('env.get', () => ({ value: undefined }))
   on('session.id', () => ({ value: 's1' }))
+  on('turn.start', () => ({ turnId: 't' }))
   on('turn.complete', () => ({ text: '' }))
   on('session.end', () => ({ sessionId: 's1' }))
   on('process.run', (_, e) => (calls.push(['run', e.argv[0] ?? '', e.init?.stdin ?? '']), { value: { exitCode: 0, stdout: says, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }))
@@ -31,7 +32,7 @@ const engine = (on: On, says: string) => {
   return calls
 }
 const band = ($: Engine, surface: RenderSurface, props = {}) => $.ui.mount({ ...BAND, surface, props: { ...BAND.props, ...props } })
-const said = async (ui: Awaited<ReturnType<typeof band>>) => Boolean(await ui.find({ type: 'Text', text: /Watchdawg/ }))
+const said = async (ui: Pick<Awaited<ReturnType<typeof band>>, 'find'>) => Boolean(await ui.find({ type: 'Text', text: /Watchdawg/ }))
 
 test('it asks watch.py once and shows what it says, everywhere', async ($, on) => {
   const calls = engine(on, JSON.stringify(REVIEW))
@@ -72,6 +73,17 @@ test('it can be put away', async ($, on) => {
   expect(calls.length).toBe(1)
 })
 
+test('it needs nothing from the app but to be asked', async ($, on) => {
+  engine(on, JSON.stringify(FIX))
+  await $.turn.complete(DONE)
+  // the desktop app doesn't have to send what the terminal sends
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop', props: {} as typeof BAND.props })
+  expect(await said(ui)).toBe(true)
+  await ui.unmount()
+  const late = await band($, 'desktop', { isWorking: true }) // asked a moment before it noticed that the turn is over
+  expect(await said(late)).toBe(true)
+})
+
 test('there is no row while work goes on, for a helper, or after a stop or a clear', async ($, on) => {
   engine(on, JSON.stringify(FIX))
   await $.turn.complete({ ...DONE, agentId: 'a1' })
@@ -79,7 +91,12 @@ test('there is no row while work goes on, for a helper, or after a stop or a cle
   expect(await said(ui)).toBe(false)
   await ui.unmount()
   await $.turn.complete(DONE)
-  ui = await band($, 'desktop', { isWorking: true })
+  await $.turn.start({ text: '', turnId: 't', agentId: 'a1' }) // a helper's turn is none of the user's
+  ui = await band($, 'desktop')
+  expect(await said(ui)).toBe(true)
+  await ui.unmount()
+  await $.turn.start({ text: '', turnId: 't' })
+  ui = await band($, 'desktop')
   expect(await said(ui)).toBe(false)
   await ui.unmount()
   await $.turn.complete({ ...DONE, reason: 'aborted', isAborted: true })

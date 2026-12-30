@@ -124,7 +124,7 @@ class Module(unittest.TestCase):
         self.assertEqual(named, ["./row/register.tsx"])
         self.assertTrue((ROOT / manifest["types"]).is_file())
         code = (ROOT / "hooks/row/register.tsx").read_text("utf-8")
-        self.assertEqual(set(re.findall(r"\bon\('([\w.]+)'", code)), {"turn.complete", "session.end", "ui.render"})
+        self.assertEqual(set(re.findall(r"\bon\('([\w.]+)'", code)), {"turn.start", "turn.complete", "session.end", "ui.render"})
         self.assertEqual(set(re.findall(r"\$\.(\w+)", code)), {"env", "session", "process", "plugin", "command", "prompt", "ui"})
         for skill in re.findall(r'"command": "watchdawg:(\w+)"', (ROOT / "skills/review/scripts/watch.py").read_text("utf-8")):
             self.assertTrue((ROOT / "skills" / skill / "SKILL.md").is_file())
