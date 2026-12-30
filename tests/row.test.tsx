@@ -15,7 +15,7 @@ const FIX = { text: '1 point left in pay.py', button: 'Fix', prompt: 'Put it rig
 const REVIEW = { text: 'This change touches money', button: 'Review', command: 'watchdawg:review' }
 
 /** Stands for the engine and for watch.py, and keeps what was started. */
-const engine = (on: On, says: string) => {
+const engine = (on: On, says: string, refuses = '') => {
   const calls: string[][] = []
   on('env.get', () => ({ value: undefined }))
   on('session.id', () => ({ value: 's1' }))
@@ -23,8 +23,17 @@ const engine = (on: On, says: string) => {
   on('turn.complete', () => ({ text: '' }))
   on('session.end', () => ({ sessionId: 's1' }))
   on('process.run', (_, e) => (calls.push(['run', e.argv[0] ?? '', e.init?.stdin ?? '']), { value: { exitCode: 0, stdout: says, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }))
-  on('prompt.submit', (_, e) => (calls.push(['prompt', e.text]), { text: e.text }))
-  on('command.run', (_, e) => (calls.push(['command', e.command]), { text: '' }))
+  on('prompt.submit', (_, e) => {
+    if (refuses) return { drop: refuses }
+    calls.push(['prompt', e.text])
+    return { text: e.text }
+  })
+  on('command.run', (_, e, next) => {
+    if (refuses) return next(e) // nothing beneath answers, so it rejects, as the real one does with a name it doesn't know
+    calls.push(['command', e.command, e.args])
+    return { text: '' }
+  })
+  on('ui.toast', (_, e) => (calls.push(['toast', e.text ?? '']), { value: undefined }))
   on('ui.render', ($, e) => {
     const { Text } = $.ui.resolve(e)
     return <Text>nothing</Text>
@@ -62,7 +71,7 @@ test('a press starts the command, and the row is gone', async ($, on) => {
   await $.turn.complete(DONE)
   const ui = await band($, 'desktop')
   await ui.press({ key: 'go' })
-  expect(calls.at(-1)).toEqual(['command', 'watchdawg:review'])
+  expect(calls.at(-1)).toEqual(['command', 'watchdawg:review', ''])
   expect(await said(ui)).toBe(false)
 })
 
@@ -80,7 +89,34 @@ test('it can be put away', async ($, on) => {
   const ui = await band($, 'desktop')
   await ui.press({ key: 'hide' })
   expect(await said(ui)).toBe(false)
-  expect(calls.length).toBe(1)
+  expect(calls.length).toBe(2)
+  expect(JSON.parse(calls[1]?.[2] ?? '')).toEqual({ hook_event_name: 'Hide', session_id: 's1' }) // else it would be back after a turn of the program
+})
+
+test('a command hears which project is meant', async ($, on) => {
+  const calls = engine(on, JSON.stringify({ ...REVIEW, args: 'the project in /shop' }))
+  await $.turn.complete(DONE)
+  const ui = await band($, 'desktop')
+  await ui.press({ key: 'go' })
+  expect(calls.at(-1)).toEqual(['command', 'watchdawg:review', 'the project in /shop'])
+})
+
+for (const step of [REVIEW, FIX]) {
+  test(`a step that could not begin stays, and says so: ${step.button}`, async ($, on) => {
+    const calls = engine(on, JSON.stringify(step), 'not now')
+    await $.turn.complete(DONE)
+    const ui = await band($, 'desktop')
+    await ui.press({ key: 'go' })
+    expect(await said(ui)).toBe(true)
+    expect(calls.at(-1)?.[0]).toBe('toast')
+    expect(calls.at(-1)?.[1]).toMatch(`${step.button} could not start`)
+  })
+}
+
+test('a fault of Watchdawg itself is heard', async ($, on) => {
+  const calls = engine(on, JSON.stringify({ systemMessage: 'Watchdawg stumbled' }))
+  await $.turn.complete(DONE)
+  expect(calls.at(-1)).toEqual(['toast', 'Watchdawg stumbled'])
 })
 
 test('it needs nothing from the app but to be asked', async ($, on) => {

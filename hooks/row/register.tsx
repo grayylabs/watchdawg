@@ -8,14 +8,15 @@ import type { Row } from './types'
 
 const row = atom({ plugin: 'watchdawg', key: 'row' } as const, null)
 
-const ask = async ($: EngineInterface): Promise<Row | null> => {
+const tell = async ($: EngineInterface, name: 'Row' | 'Hide'): Promise<Row | null> => {
   const python = (await $.env.get('WINDIR')) ? 'python' : 'python3'
-  const event = { hook_event_name: 'Row', session_id: await $.session.id() }
+  const event = { hook_event_name: name, session_id: await $.session.id() }
   const { stdout } = await $.process.run([python, `${$.plugin.root}/skills/review/scripts/watch.py`], {
     stdin: JSON.stringify(event),
     timeoutMs: 5000,
   })
   const found = JSON.parse(stdout || 'null')
+  if (typeof found?.systemMessage === 'string') $.ui.toast(found.systemMessage) // a fault of watch.py. It says so only once
   return found?.text && found.button && (found.prompt || found.command) ? found : null
 }
 
@@ -30,7 +31,7 @@ export const register: Register = (on, options) => {
   on('turn.complete', async ($, e, next) => {
     const done = await next(e)
     if (!e.agentId) {
-      const found = e.reason === 'answer' ? await ask($).catch(() => null) : null // no Python, no row. watch.py tells the user about its own faults
+      const found = e.reason === 'answer' ? await tell($, 'Row').catch(() => null) : null // no Python, or no answer within five seconds: then there is no row
       await update($, row, () => found)
     }
     return done
@@ -47,11 +48,22 @@ export const register: Register = (on, options) => {
     if (!now || e.props?.hasSurvey || e.props?.view?.agentId) return next(e)
 
     const { Box, Button, Text } = $.ui.resolve(e)
-    const hide = () => update($, row, () => null)
+    const hide = async () => {
+      await update($, row, () => null)
+      await tell($, 'Hide').catch(() => null) // no Python, or no answer within five seconds: then it may come back once
+    }
     const go = async () => {
-      await hide()
-      if (now.command) await $.command.run({ command: now.command, args: '' })
-      else if (now.prompt) await $.prompt.submit({ text: now.prompt, consent: `Pressed ${now.button}` })
+      await update($, row, () => null)
+      try {
+        if (now.command) await $.command.run({ command: now.command, args: now.args ?? '' })
+        else if (now.prompt) {
+          const { drop } = await $.prompt.submit({ text: now.prompt, consent: `Pressed ${now.button}` })
+          if (drop !== undefined) throw new Error(drop)
+        }
+      } catch (why) {
+        await update($, row, (newer) => newer ?? now)
+        $.ui.toast(`${now.button} could not start: ${why instanceof Error ? why.message : String(why)}`)
+      }
     }
     return (
       <Box gap="sm">
