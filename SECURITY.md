@@ -6,7 +6,7 @@ tab. Do not open a public issue for it. We aim to answer within five working day
 Reports we especially want:
 
 - any command other than `prove` and `run` that ends up running the project's code;
-- anything written outside `.watchdawg/run/` and a temporary folder, or a change to your branches,
+- anything written outside `.watchdawg/run/` and the computer's temporary folder, or a change to your branches,
   your history or what you have staged;
 - anything sent over the network by Watchdawg itself;
 - a change that talks the review into calling it safe.
@@ -25,6 +25,14 @@ can bring its own settings and hooks, and those take effect as soon as the agent
 **The rules are instructions to a model.** Somebody can hide text in a change that tries to talk the
 model round. Watchdawg points such lines out, but it can't rule this out. What your agent is really
 allowed to do is decided by your agent's own settings.
+
+**While it watches, your requests lie in a temporary folder.** In Claude Code the hooks keep your last few
+requests, the names of the commands that ran tests, and a copy of files that changed, in a folder that only your
+user can open (`watchdawg-<user id>` in the temporary folder). It goes when the session ends, and after seven
+days at the latest once you start another one. The hooks run nothing of the project. `Watch: off` ends them.
+
+**A project can bring rules of its own.** `.watchdawg/RULES.md` can make the watching looser, stricter, or put
+a sentence in front of your agent, just as an `AGENTS.md` can. Look at it before you work on a stranger's code.
 
 **Your last review stays on disk.** `.watchdawg/run/` holds a copy of your working folder until the next
 review starts. Git ignores it. If there was a secret in one of your files, delete that folder.

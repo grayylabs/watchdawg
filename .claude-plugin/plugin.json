@@ -1,9 +1,18 @@
 {
   "name": "watchdawg",
-  "version": "0.1.0",
-  "description": "Makes your codebase better and shows that nothing broke. Your coding agent finds what drifted apart, stopped halfway or is used by nobody, cleans it up, and runs the old version against the new one. It also reviews changes, repairs what it found, and remembers what you decided.",
+  "version": "0.2.0",
+  "description": "Makes your codebase better and shows that nothing broke. Your coding agent finds what drifted apart, stopped halfway or is used by nobody, cleans it up, and runs the old version against the new one. It also reviews changes, repairs what it found, and remembers what you decided. While code is written, it keeps slop out.",
   "author": { "name": "Grayy Labs" },
   "license": "MIT",
+  "hooks": "./hooks/claude.json",
+  "userConfig": {
+    "watch": {
+      "type": "string",
+      "title": "Watch while code is written",
+      "description": "on: look at each edit and at the whole change before the agent is done. strict: also go through the request again after every bigger change. off: neither",
+      "default": "on"
+    }
+  },
   "keywords": [
     "code-review",
     "security",

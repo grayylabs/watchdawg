@@ -21,6 +21,12 @@ as nobody writes rules for them.
 
 Shorter rules are as welcome as new ones.
 
+## Changing what the watching sees
+
+`slop.py` speaks to an agent in the middle of its work, so a false alarm costs more than a miss. A new check needs
+a pair in `tests/test_slop.py`: the slop, and code that looks like it and is right. Try it on a few big projects
+before you send it, and say how often it was wrong.
+
 ## Changing the program
 
 It lives in `skills/review/scripts/`:
@@ -31,6 +37,8 @@ It lives in `skills/review/scripts/`:
 | `prove.py` | runs old and new and compares them |
 | `facts.py` | checks what a text says against the project |
 | `look.py` | finds copies next to a change |
+| `slop.py` | what stands out in new lines, and in a change as a whole |
+| `watch.py` | called by the hooks in `hooks/claude.json` while an agent writes |
 
 It has to keep working with nothing but Python 3.9 and git. It must not send anything anywhere, and only
 `prove` and `run` may run the project's code. Run the tests with `./tests/all.sh`. A bug fix needs a test

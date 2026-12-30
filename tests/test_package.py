@@ -25,7 +25,7 @@ class Package(unittest.TestCase):
 
     def test_skills_keep_to_the_standard(self):
         skills = sorted((ROOT / "skills").glob("*/SKILL.md"))
-        self.assertEqual([p.parent.name for p in skills], ["check", "improve", "prove", "review"])
+        self.assertEqual([p.parent.name for p in skills], ["check", "improve", "prove", "review", "watch"])
         for skill in skills:
             head = front(skill)
             self.assertEqual(head["name"], skill.parent.name)
@@ -39,7 +39,7 @@ class Package(unittest.TestCase):
         for text in TEXTS:
             for link in re.findall(r"\]\((?!https?://|#|mailto:)([^)#\s]+)", text.read_text("utf-8")):
                 self.assertTrue((text.parent / link).exists(), f"{text.name} points to {link}")
-        for skill in ("review", "check", "improve", "prove"):
+        for skill in ("review", "check", "improve", "prove", "watch"):
             body = (ROOT / "skills" / skill / "SKILL.md").read_text("utf-8")
             for path in re.findall(r"\$\{CLAUDE_SKILL_DIR\}(/[\w./-]+)", body):
                 self.assertTrue((ROOT / "skills" / skill / path.lstrip("/")).resolve().exists(), path)

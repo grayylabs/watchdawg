@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Put Watchdawg into one project, for agents that have no plugins. Python 3.9 or later, no packages, no network.
 
-  install.py PROJECT                 skills into .agents/skills/, and six lines into AGENTS.md
-  install.py PROJECT --for claude    skills into .claude/skills/, and six lines into CLAUDE.md
+  install.py PROJECT                 skills into .agents/skills/, and seven lines into AGENTS.md
+  install.py PROJECT --for claude    skills into .claude/skills/, and seven lines into CLAUDE.md
   install.py PROJECT --remove        take exactly that out again
 
 Doing it again brings these folders to the version you have here. Whatever you changed inside of them is gone then.
@@ -17,11 +17,12 @@ import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-SKILLS = ("review", "improve", "prove", "check")
+SKILLS = ("review", "improve", "prove", "check", "watch")
 PLACES = {"agents": (".agents/skills", "AGENTS.md"), "claude": (".claude/skills", "CLAUDE.md")}
 START, END = "<!-- watchdawg:start -->", "<!-- watchdawg:end -->"
 OURS = rf"^{re.escape(START)}[ \t]*\r?\n.*?^{re.escape(END)}(?=[ \t]*\r?$)"  # each on a line of its own: a sentence may speak of them
 BLOCK = """{start}
+Before you write or change code: read `{place}/watchdawg-watch/SKILL.md` and follow it.
 When you are asked to review a change, or whether something is safe to merge: read `{place}/watchdawg-review/SKILL.md` and follow it.
 When you are asked to clean up, simplify or refactor code, or to make the codebase better: read `{place}/watchdawg-improve/SKILL.md` and follow it.
 When it has to be shown that something still works as before, or that the tests would notice a fault: read `{place}/watchdawg-prove/SKILL.md` and follow it.
