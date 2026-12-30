@@ -71,6 +71,15 @@ class Row(Session):
         self.stop()
         self.assertIsNone(self.row())
 
+    def test_a_path_or_a_look_is_no_review(self):
+        for command in ("cd /home/me/watchdawg; python3 run.py", 'python3 "/home/me/watchdawg/watchdawg/0.2.0/skills/review/scripts/watchdawg.py" watch', "watchdawg check README.md"):
+            self.ask("add parts")
+            self.edit("billing.py", LONG + f"# {len(command)} of them, for the shop in the north\n")
+            self.run_(command)
+            self.stop()
+            self.assertEqual((self.row() or {}).get("button"), "Review", command)
+            self.write("billing.py", "")
+
     def test_a_review_that_had_to_wait_comes_next_and_only_once(self):
         self.ask("add parts")
         self.edit("billing.py", LONG + BAD)

@@ -29,7 +29,7 @@ CORRECTS = re.compile(r"^\W*(no|nope|stop|don'?t|never|again|wrong)\b[,.! ]|\b(i
 RAN = re.compile(r"\b(pytest|unittest|tox|nox|jest|vitest|mocha|ava|playwright|cypress|rspec|phpunit|pest|ctest|tsc|vue-tsc|mypy|pyright|ruff|eslint|biome|xcodebuild|gradlew?|mvnw?)\b|\b(npm|pnpm|yarn|bun|deno|cargo|go|dotnet|swift|mix|make|just|rake|composer|flutter|dart|zig|bazel|sbt)\s+(run\s+)?[\w:.-]*(test|check|lint|build|vet|clippy|typecheck|verify|ci|spec|analyze)|"
                  r"\b(python[\d.]*|node|ruby|php|perl|deno|bun|tsx|ts-node|go run|cargo run|java|bash|sh)\s+(?!-V|--version)\S|(^|[;&|]\s*)\./\S|\bwatchdawg(\.py)?\W+(run|prove)\b|\bcurl\b.*\blocalhost\b")
 CLEANS = re.compile(r"\b(refactor\w*|clean(ing|ed)?[ -]?up|simplif\w+|tid(y|ied)|restructur\w+|reorgani[sz]\w+|dedup\w*|split (it |this |them )?up)\b", re.I)
-LOOKED = re.compile(r"\bwatchdawg(\.py)?\W+(?!watch\b|check\b)[a-z]")  # a review or a proof, by its commands
+LOOKED = re.compile(r"((^|[;&|]\s*)watchdawg|\bwatchdawg\.py[\"']?)[ \t]+(?!watch\b|check\b)[a-z]")  # a review or a proof, by its commands
 BIG_LINES, BIG_FILES = 300, 10  # more than a person reads in passing
 FAILED = re.compile(r"\b[1-9]\d* (failed|failing|failures?|errors?)\b|^(FAILED|FAIL)\b|\bfailures=[1-9]", re.M)
 
@@ -61,7 +61,7 @@ class Memory:
         else:
             self.lock = watchdawg.Repo.wait_for_lock(self.folder / "lock")
         self.file = self.folder / "session.json"
-        self.data = {"asked": [], "roots": {}, "told": [], "held": [], "ran": [], "slow": [], "warned": [], "edits": 0, "held_up": False, "refused": [], "rule": False, "told_rules": False, "row": None, "later": []}
+        self.data = {"asked": [], "roots": {}, "told": [], "held": [], "ran": [], "slow": [], "warned": [], "edits": 0, "held_up": False, "refused": [], "rule": False, "told_rules": False, "row": None, "later": [], "plain": ""}
         with contextlib.suppress(OSError, ValueError):
             self.data.update(json.loads(self.file.read_text("utf-8")))
 
@@ -274,9 +274,18 @@ def after(event, memory):
     if event["hook_event_name"] == "PostToolUseFailure":
         return None
     data["edits"] += 1
-    notes = [x for x in (edited(memory, base, f) for f in event.get("files") or [given.get("file_path") or given.get("notebook_path") or ""]) if x]
+    files = event.get("files") or [given.get("file_path") or given.get("notebook_path") or ""]
+    data["plain"] = data["plain"] or next((base for f in files if ungoverned(base, f)), "")
+    notes = [x for x in (edited(memory, base, f) for f in files if f) if x]
     if notes:
         return context(event, "Watchdawg, about the lines you just wrote:\n" + "\n".join(notes) + "\nPut right what is true. What is right as it stands stays, with its reason beside it.")
+
+
+def ungoverned(base, name):
+    """Code in the user's own folder, and no git there: nothing can be compared, and somebody who waits for a word from us should know why."""
+    import look
+    file = Path(os.path.realpath(os.path.join(base, name)))
+    return bool(base and name) and file.suffix.lower() in look.CODE and Path(os.path.realpath(base)) in file.parents and not root_of(file) and os.environ.get("CLAUDE_PLUGIN_OPTION_WATCH", "on").lower() != "off"
 
 
 def stuck(event, data):
@@ -475,6 +484,9 @@ def settle(memory, left, risky, steps):
     if slow:
         said.append(f"Watchdawg: git takes too long in {slow[0]}, so there only the rules apply and nothing is checked.")
         data["warned"] += slow
+    if data["plain"] and data["plain"] not in data["warned"]:
+        said.append(f"Watchdawg: {Path(data['plain']).name} isn't under git, so there only the rules apply and nothing is checked. In a project with git it looks at each change.")
+        data["warned"].append(data["plain"])
     odd = [x for x in data["warned"] if x.startswith(RULES)]
     if odd:
         said.append("Watchdawg: " + odd[0])

@@ -153,7 +153,7 @@ class Watching(Session):
         self.hook("PreToolUse", cwd=str(outside), tool_name="Write", tool_input=given)
         (outside / "pay.py").write_text(BAD)
         self.assertEqual(self.hook("PostToolUse", cwd=str(outside), tool_name="Write", tool_input=given), {})
-        self.assertEqual(self.hook("Stop", cwd=str(outside)), {})
+        self.assertIn("no git isn't under git", self.hook("Stop", cwd=str(outside))["systemMessage"])
 
     @unittest.skipIf(os.name == "nt", "Windows makes links only for some")
     def test_a_project_behind_a_link(self):
@@ -251,6 +251,35 @@ class Proof(Session):
         self.edit("pay.py", GOOD + "\n\npay(1)\n")
         self.run_("cat > notes.txt <<EOF\npytest -q\nEOF\n")
         self.assertIn("nothing was run", self.held())
+
+
+class NoGit(Session):
+    def edit_in(self, folder, name):
+        given = {"file_path": str(folder / name), "content": BAD}
+        self.hook("PreToolUse", tool_name="Write", tool_input=given, cwd=str(self.plain))
+        (folder / name).write_text(BAD)
+        self.hook("PostToolUse", tool_name="Write", tool_input=given, tool_response={}, cwd=str(self.plain))
+
+    def setUp(self):
+        super().setUp()
+        self.plain = Path(self.tmp.name) / "plain"
+        self.plain.mkdir()
+
+    def test_the_user_hears_once_that_nothing_is_checked(self):
+        self.edit_in(self.plain, "pay.py")
+        self.assertIn("plain isn't under git", self.stop()["systemMessage"])
+        self.edit_in(self.plain, "back.py")
+        self.assertEqual(self.stop(), {})
+
+    def test_notes_elsewhere_and_texts_are_no_reason(self):
+        self.edit_in(self.temp, "try.py")  # an agent tries things out in a temporary folder
+        self.edit_in(self.plain, "notes.md")
+        self.assertEqual(self.stop(), {})
+
+    def test_off_is_silent(self):
+        self.level = "off"
+        self.edit_in(self.plain, "pay.py")
+        self.assertEqual(self.stop(), {})
 
 
 class Whole(Session):
