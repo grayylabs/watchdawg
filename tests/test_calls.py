@@ -76,6 +76,7 @@ class Pairs(unittest.TestCase):
         self.pairs("swallowed",
                    ("a.py", "try:\n    go()\nexcept Exception:\n    log.debug('skipped')\n", "try:\n    go()\nexcept Exception:\n    log.warning('skipped')\n"),
                    ("a.py", "def load():\n    try:\n        return go()\n    except Exception:\n        return DEFAULTS\n", "def load():\n    try:\n        return go()\n    except FileNotFoundError:\n        return DEFAULTS\n"),
+                   ("a.ts", "// load the settings of the user\nconst x = go().catch(() => null); // load\n", "const x = go().catch(() => null); // without a network, the page shows what it had\n"),
                    ("a.ts", "const x = go().catch(() => DEFAULTS);\n", "// without a network, the page shows what it had before\nconst x = go().catch((e) => show(e));\n"))
 
     def test_checks_that_are_switched_off_without_a_reason(self):
