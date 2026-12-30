@@ -21,9 +21,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 SKILL = Path(__file__).resolve().parent.parent.parent
 LEVELS = ("off", "on", "strict")
 RULES = ".watchdawg/RULES.md"
+OPENING = "Watchdawg looked at"
 EDITS = ("Edit", "Write", "MultiEdit", "NotebookEdit")
 SLOW = 8  # seconds for one call of git. In a project where that isn't enough only the rules apply
 MOST_FILES, MOST_CODE = 150, 4_000_000  # changed files that are looked at, and bytes of code in which copies are searched
+CORRECTS = re.compile(r"^\W*(no|nope|stop|don'?t|never|again|wrong)\b[,.! ]|\b(i|we) (already |have |just )*(said|told you|asked you)\b|\byou (still|again|keep|always) \w+|\bwe (never|always|don'?t) \w+ (\w+ )*(here|in this)\b|\bhow (many times|often)\b", re.I)
 RAN = re.compile(r"\b(pytest|unittest|tox|nox|jest|vitest|mocha|ava|playwright|cypress|rspec|phpunit|pest|ctest|tsc|vue-tsc|mypy|pyright|ruff|eslint|biome|xcodebuild|gradlew?|mvnw?)\b|\b(npm|pnpm|yarn|bun|deno|cargo|go|dotnet|swift|mix|make|just|rake|composer|flutter|dart|zig|bazel|sbt)\s+(run\s+)?[\w:.-]*(test|check|lint|build|vet|clippy|typecheck|verify|ci|spec|analyze)|"
                  r"\b(python[\d.]*|node|ruby|php|perl|deno|bun|tsx|ts-node|go run|cargo run|java|bash|sh)\s+(?!-V|--version)\S|(^|[;&|]\s*)\./\S|\bwatchdawg(\.py)?\W+(run|prove)\b|\bcurl\b.*\blocalhost\b")
 FAILED = re.compile(r"\b[1-9]\d* (failed|failing|failures?|errors?)\b|^(FAILED|FAIL)\b|\bfailures=[1-9]", re.M)
@@ -56,7 +58,7 @@ class Memory:
         else:
             self.lock = watchdawg.Repo.wait_for_lock(self.folder / "lock")
         self.file = self.folder / "session.json"
-        self.data = {"asked": [], "roots": {}, "told": [], "held": [], "ran": [], "slow": [], "warned": []}
+        self.data = {"asked": [], "roots": {}, "told": [], "held": [], "ran": [], "slow": [], "warned": [], "edits": 0, "held_up": False, "refused": [], "rule": False, "told_rules": False}
         with contextlib.suppress(OSError, ValueError):
             self.data.update(json.loads(self.file.read_text("utf-8")))
 
@@ -87,9 +89,9 @@ def root_of(path):
 def places(event):
     """The projects that this step may change: that of the file, or of the folder a command runs in and those that it names."""
     given, cwd = event.get("tool_input") or {}, event.get("cwd") or os.getcwd()
-    file = given.get("file_path") or given.get("notebook_path")
-    if file:
-        return [x for x in [root_of(os.path.join(cwd, file))] if x]
+    files = event.get("files") or [x for x in (given.get("file_path"), given.get("notebook_path")) if x]
+    if files:
+        return [x for x in dict.fromkeys(root_of(os.path.join(cwd, f)) for f in files) if x]
     found = [root_of(cwd)]
     with contextlib.suppress(ValueError):
         words = shlex.split(given.get("command", "")[:4000], comments=True)
@@ -99,13 +101,15 @@ def places(event):
 
 def remember(memory, root):
     """How the project looks before the first step that may change it."""
+    import guard
     data = memory.data
     if root in data["roots"] or root in data["slow"]:
         return
     try:
         repo = project(memory, root)
         level, rules, wrong = settings(repo, None)
-        data["roots"][root] = {"tree": repo.tree() if level != "off" else "", "level": level, "rules": rules, "when": time.time()}
+        known, unknown = guard.uncommitted(root) if level != "off" else ([], [])
+        data["roots"][root] = {"tree": repo.tree() if level != "off" else "", "level": level, "rules": rules, "when": time.time(), "open": known + unknown, "free": free(repo)}
         data["warned"] += [x for x in wrong if x not in data["warned"]]
         repo.release()
     except (subprocess.TimeoutExpired, OSError, SystemExit):
@@ -125,6 +129,12 @@ def settings(repo, given):
         except (re.error, TypeError):
             wrong.append(f"{RULES} has a rule that can't be read: {row[:80]}")
     return "off" if "off" in said else "strict" if "strict" in said else "on", rules, wrong
+
+
+def free(repo):
+    """`Ask: off`: no question before commands that can't be taken back."""
+    file = repo.root / RULES
+    return bool(file.is_file() and not file.is_symlink() and re.search(r"(?mi)^\W*ask:\s*off\b", file.read_text("utf-8", "replace")[:20000]))
 
 
 def ready(rules):
@@ -202,6 +212,7 @@ def on_start(event, memory):
     root = root_of(event.get("cwd") or os.getcwd())
     level = settings(Folder(root), None)[0] if root else os.environ.get("CLAUDE_PLUGIN_OPTION_WATCH", "on")
     if level != "off":
+        memory.data["told_rules"] = True
         return context(event, "Watchdawg is beside you while you write code. These rules hold for all code in this session:\n\n" + rules_text())
 
 
@@ -212,27 +223,80 @@ class Folder:
 
 def on_prompt(event, memory):
     said = event.get("prompt") or ""
-    if said.strip() and not said.lstrip().startswith("<"):  # those come from the program, not from a person
-        memory.data["asked"] = [*memory.data["asked"], said[:3000]][-6:]
+    if not said.strip() or said.lstrip().startswith(("<", OPENING)):  # those come from the program, not from a person
+        return None
+    data = memory.data
+    data["asked"] = [*data["asked"], said[:3000]][-6:]
+    data["refused"] = [[command, True] for command, _ in data["refused"]][-20:]  # the user has spoken since
+    if CORRECTS.search(said[:400]) and data["told_rules"] and not data["rule"]:
+        data["rule"] = True
+        return context(event, "Watchdawg: this may be a correction that holds beyond this request. If it is, do what the user asks first. Then offer in one line to keep it: a line in .watchdawg/RULES.md if a pattern can find it, else in the project's file for agents. Write it only if they say yes. If it isn't, don't mention this.")
 
 
 def before(event, memory):
+    data = memory.data
     for root in places(event):
         remember(memory, root)
+    command = (event.get("tool_input") or {}).get("command")
+    if event.get("tool_name") in EDITS or not isinstance(command, str):
+        return None
+    import guard
+    root = root_of(event.get("cwd") or os.getcwd())
+    kept = data["roots"].get(root) or {}
+    if kept.get("level") == "off" or kept.get("free") or [command, True] in data["refused"] or wanted(command, data["asked"]):
+        return None
+    why = guard.reason(command, event.get("cwd") or os.getcwd(), {r: x.get("open", []) for r, x in data["roots"].items()})
+    if why:
+        data["refused"] = [x for x in data["refused"] if x[0] != command] + [[command, False]]
+        return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "ask", "permissionDecisionReason": "Watchdawg: " + why}}
+
+
+def wanted(command, asked):
+    """The user wrote this very command, or named what is special about it."""
+    said = " ".join(" ".join(asked).split()).lower()
+    return " ".join(command.split()).lower() in said or any(x in command.lower() and x in said for x in ("--no-verify", "--hard", "--force", "git clean", "stash drop", "stash clear")) or "force" in said and "push" in said and "push" in command
 
 
 def after(event, memory):
     """An edit was made: look at the lines that are new in this file. A command was run: note how it ended."""
     data, given, answer = memory.data, event.get("tool_input") or {}, event.get("tool_response")
+    base = event.get("cwd") or ""
     if event.get("tool_name") not in EDITS:
         if RAN.search(blank_texts(given.get("command", ""))):
             printed = answer.get("stdout", "") + answer.get("stderr", "") if isinstance(answer, dict) else ""
             good = event["hook_event_name"] == "PostToolUse" and not FAILED.search(str(printed)[-20000:])
-            data["ran"] = [*data["ran"], {"what": given["command"][:200], "good": good, "when": time.time()}][-30:]
+            data["ran"] = [*data["ran"], {"what": given["command"][:200], "good": good, "when": time.time(), "edits": data["edits"]}][-30:]
+            return None if good else stuck(event, data)
         return None
+    if event["hook_event_name"] == "PostToolUseFailure":
+        return None
+    data["edits"] += 1
+    notes = [x for x in (edited(memory, base, f) for f in event.get("files") or [given.get("file_path") or given.get("notebook_path") or ""]) if x]
+    if notes:
+        return context(event, "Watchdawg, about the lines you just wrote:\n" + "\n".join(notes) + "\nPut right what is true. What is right as it stands stays, with its reason beside it.")
+
+
+def stuck(event, data):
+    """The same check failed again and again, with edits in between. Then the next guess helps less than a look at the cause."""
+    tool = lambda x: (RAN.search(x["what"]) or [""])[0].lower()  # noqa: E731
+    fails, last = 0, None
+    for x in reversed(data["ran"]):
+        if tool(x) != tool(data["ran"][-1]):
+            continue
+        if x["good"]:
+            break
+        if x["edits"] != last:
+            fails, last = fails + 1, x["edits"]
+    if fails in (3, 6) and data["ran"][-1]["edits"] != (data["ran"][-2]["edits"] if len(data["ran"]) > 1 else None):
+        return context(event, f"Watchdawg: this has failed {fails} times now, with a new change each time. Don't try another one yet. Write down what you know for sure and what you only assume. Find the smallest case that fails, and follow the wrong value back to where it begins. Take back the attempts that didn't help. "
+                       + ("If the cause still isn't clear, or if each repair breaks something else, the approach may be wrong: tell the user what you found, and ask." if fails == 3 else "Stop here and tell the user: what fails, what you tried, and what you would need to know."))
+
+
+def edited(memory, base, name):
+    """What stands out in the new lines of one file."""
     import slop
     import watchdawg
-    file = Path(os.path.realpath(os.path.join(event.get("cwd") or "", given.get("file_path") or "")))
+    data, file = memory.data, Path(os.path.realpath(os.path.join(base, name)))
     root = root_of(file)
     kept = data["roots"].get(root)
     if not kept or kept["level"] == "off" or not file.is_file():
@@ -245,12 +309,12 @@ def after(event, memory):
         return None
     text, old = slop.read(repo, name).replace("\r\n", "\n"), (repo.text(kept["tree"], name) or "").replace("\r\n", "\n")
     new = slop.fresh(old, text)[0]
-    found = slop.points(name, text, old, ready(kept["rules"]), new) + slop.twins(repo, name, text, old, new)
+    found = slop.points(name, text, old, ready(kept["rules"]), new) + slop.twins(repo, name, text, old, new) + slop.bar(name, old, text, "\n".join(data["asked"]))
     repo.release()
     fresh = [p for p in found if slop.KINDS[p.kind][1] and key(p, root, text) not in data["told"]]
     if fresh:
         data["told"] += [key(p, root, text) for p in fresh]
-        return context(event, "Watchdawg, about the lines you just wrote:\n" + slop.shown(fresh, 8) + "\nPut right what is true. What is right as it stands stays, with its reason beside it.")
+        return slop.shown(fresh, 8)
 
 
 def blank_texts(command):
@@ -266,7 +330,10 @@ def gather(event, memory, root):
     try:
         repo = project(memory, root)
         files, _ = changed(repo, kept["tree"])
+        if settings(repo, None)[:2] != (kept["level"], [tuple(x) for x in kept["rules"]]) and not re.search(r"\b(rules?|watch\w*|strict)\b", "\n".join(data["asked"]), re.I):
+            data["warned"].append(f"{RULES} was changed, and you didn't ask for that")
         found = everything(repo, files, "\n".join(data["asked"]), ready(kept["rules"])) + unproven(repo, files, data["ran"], event.get("last_assistant_message") or "") if files else []
+        found += unseen(files, data["ran"]) if kept["level"] == "strict" else []
         repo.release()
         return files, found
     except (subprocess.TimeoutExpired, OSError, SystemExit):
@@ -285,15 +352,17 @@ def at_end(event, memory):
         lines += sum(len(slop.fresh(old or "", new or "")[0]) for old, new in changes.values())
         strict |= data["roots"][root]["level"] == "strict"
     heavy = [x for x in points if slop.KINDS[x[1].kind][0]]
-    if event.get("stop_hook_active"):  # it was held up once, and that is enough
+    if event.get("status") not in (None, "completed"):  # the user stopped it, or it broke
+        return None
+    if event.get("stop_hook_active") or data["held_up"] and "loop_count" in event:  # it was held up once, and that is enough
         return settle(memory, [x for x in heavy if x[0] in data["held"]])
     raised = heavy + [x for x in points if x not in heavy and x[0] not in data["told"]]
     strict = strict and (lines >= 30 or files >= 3)
     if not raised and not strict:
         return settle(memory, [], dangerous([n for changes, _ in all_.values() for n in changes]) if lines >= 20 else ())
-    data["held"] = [k for k, _, _ in raised]
+    data["held"], data["held_up"] = [k for k, _, _ in raised], True
     data["told"] = [*data["told"], *data["held"]][-2000:]
-    say = [f"Watchdawg looked at what changed since the request ({files} file{'s' * (files != 1)}, {lines} new lines). Before you finish:"]
+    say = [f"{OPENING} what changed since the request ({files} file{'s' * (files != 1)}, {lines} new lines). Before you finish:"]
     for root in dict.fromkeys(root for _, _, root in raised):
         say += [f"In {root}:"] * (len(all_) > 1) + [slop.shown([p for _, p, r in raised if r == root])]
     if strict:
@@ -323,7 +392,31 @@ def unproven(repo, files, ran, said):
     else:
         tests = any(look.TEST.search(n) for n in repo.git("ls-files", "-z", "--cached", "--others", "--exclude-standard").split("\0") if Path(n).suffix.lower() in look.CODE)
         what = "the project has tests, and nothing was run since this file was changed" if tests else ""
+    own = own_checks(repo) if what else []
+    if own:
+        what += f". Its own checks: {', '.join(f'`{x}`' for x in own)}"
     return [slop.Point("claim", last, 1, what)] if what else []
+
+
+def own_checks(repo):
+    """The commands with which this project checks itself, as far as it says so in the usual places."""
+    import facts
+    import slop
+    out, there = [], lambda n: (repo.root / n).is_file()  # noqa: E731
+    if there("package.json"):
+        tool = "pnpm" if there("pnpm-lock.yaml") else "yarn" if there("yarn.lock") else "bun" if there("bun.lock") or there("bun.lockb") else "npm"
+        out += [f"{tool} run {k}" for k in facts.table(facts.package(slop.read(repo, "package.json")), "scripts") if re.fullmatch(r"test|lint|type-?check|check(-types)?|tsc", k)]
+    out += [f"make {x}" for x in re.findall(r"(?m)^(test|check|lint)\s*:", slop.read(repo, "Makefile"))]
+    if not out:
+        out = [x for n, x in (("Cargo.toml", "cargo test"), ("go.mod", "go test ./..."), ("pytest.ini", "pytest"), ("tox.ini", "tox")) if there(n)] or ["pytest"] * ("[tool.pytest" in slop.read(repo, "pyproject.toml"))
+    return out[:4]
+
+
+def unseen(files, ran):
+    """New tests that nobody has seen fail. Whether they notice a fault isn't known then."""
+    import slop
+    new = [(n, i) for n, (old, text) in files.items() if text and slop.TESTS.search(n) for i in sorted(slop.fresh(old or "", text)[0]) if re.search(r"^\s*(async )?(def test|(it|test)\(|func Test)", text.split("\n")[i - 1])]
+    return [slop.Point("unseen", *new[0], f"{len(new)} new test{'s' * (len(new) > 1)}, and no run failed since the request")] if new and all(x["good"] for x in ran) else []
 
 
 def dangerous(names):
@@ -352,7 +445,7 @@ def settle(memory, left, risky=()):
     for place in memory.folder.iterdir():
         if place.is_dir():
             away(place)
-    data.update(roots={}, asked=[], held=[], ran=[])
+    data.update(roots={}, asked=[], held=[], ran=[], edits=0, held_up=False, refused=[])
     return {"systemMessage": "\n".join(said)[:2000]} if said else None
 
 
@@ -381,36 +474,66 @@ def by_hand(repo, args):
     """`watchdawg watch`: the same look at uncommitted work, for agents that can't be watched, and for people."""
     import slop
     old, _ = repo.meant(args.old or "HEAD")
+    if args.old and old:  # what others did there in the meantime is no part of this work
+        old = (repo.git("merge-base", old, "HEAD", check=False) or old).strip()
     if args.old and not old:
         print(f"can't find {args.old}")
         return 2
     level, rules, wrong = settings(repo, "on")
     files, more = changed(repo, old or repo.git("mktree").strip())
-    found = everything(repo, files, "", ready(rules)) if files else []
-    for text in wrong + ([slop.shown(found, 60)] if found else []):
+    found = everything(repo, files, args.request or "", ready(rules)) if files else []
+    if args.json:
+        print(json.dumps([dict(p._asdict(), heavy=slop.KINDS[p.kind][0], do=slop.KINDS[p.kind][2]) for p in found], indent=1))
+        return 1 if any(slop.KINDS[p.kind][0] for p in found) else 0
+    if args.github:  # notes that GitHub shows beside the lines of a pull request
+        tidy = lambda x: x.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")  # noqa: E731
+        for p in found:
+            print(f"::{'error' if slop.KINDS[p.kind][0] else 'warning'} file={tidy(p.name).replace(',', '%2C').replace(':', '%3A')},line={p.line},title=Watchdawg%3A {p.kind}::{tidy(p.what)}. {tidy(slop.KINDS[p.kind][2])}")
+    for text in wrong + ([slop.shown(found, 60)] if found and not args.github else []):
         print(text)
     print(f"Looked at {len(files)} changed file{'s' * (len(files) != 1)}. {len(found)} point{'s' * (len(found) != 1)}" + (f". {more} more files weren't looked at" if more else "") if files else "Nothing has changed")
     return 1 if any(slop.KINDS[p.kind][0] for p in found) else 0
 
 
 def main():
-    """Nothing that goes wrong in here may stop the agent's work or fill its context."""
-    memory = None
+    """Nothing that goes wrong in here may stop the agent's work or fill its context. But the user hears of it, once in a session."""
+    raw, answer, memory = {}, None, None
     try:
-        event = json.loads(sys.stdin.buffer.read().decode("utf-8", "replace"))
+        raw = json.loads(sys.stdin.buffer.read().decode("utf-8", "replace"))
+        import hosts
+        event = hosts.read(raw)
         sys.pycache_prefix = str(home() / "python")  # so that each start is quick, and nothing is written beside the program
         memory = Memory(str(event.get("session_id") or "none"))
         sys.dont_write_bytecode = False
         with open(os.devnull, "w") as nothing, contextlib.redirect_stdout(nothing):
-            answer = STEPS[event["hook_event_name"]](event, memory)
-            if event["hook_event_name"] != "SessionEnd":
+            step = STEPS.get(event.get("hook_event_name"))
+            answer = step and step(event, memory)
+            if event.get("hook_event_name") != "SessionEnd":
                 memory.save()
-        if answer:
-            print(json.dumps(answer))
     except (Exception, SystemExit) as why:
         print(f"watchdawg: {type(why).__name__}: {why}", file=sys.stderr)
-        return 1 if os.environ.get("WATCHDAWG_DEBUG") else 0
+        if os.environ.get("WATCHDAWG_DEBUG"):
+            raise
+        answer = broken(memory, why)
+    with contextlib.suppress(Exception):  # whatever happened: an answer that Cursor waits for has to come
+        import hosts
+        answer = hosts.write(raw, answer)
+    if answer:
+        print(json.dumps(answer))
     return 0
+
+
+def broken(memory, why):
+    """A guard that has stopped working and says nothing is worse than none."""
+    with contextlib.suppress(Exception):
+        mark = memory.folder / "broken"
+        if not mark.exists():
+            mark.touch()
+            at = why.__traceback__
+            while at.tb_next:
+                at = at.tb_next
+            return {"systemMessage": f"Watchdawg stumbled ({type(why).__name__} in {Path(at.tb_frame.f_code.co_filename).name}:{at.tb_lineno}), so it may have missed something in this session. Your work goes on. Please report it: https://github.com/grayylabs/watchdawg/issues"}
+    return None
 
 
 if __name__ == "__main__":

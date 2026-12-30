@@ -11,6 +11,7 @@
     "testing"
   ],
   "skills": "./skills/",
+  "hooks": "./hooks/codex.json",
   "interface": {
     "displayName": "Watchdawg",
     "shortDescription": "A better codebase, and nothing broke",

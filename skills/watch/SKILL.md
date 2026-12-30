@@ -23,6 +23,14 @@ Where the code around you does otherwise, keep its style, but not its faults.
 
 If Watchdawg's hooks are on, it looks at each edit and once more when you're done. It sees facts and no reasons: put right what is true, and where the code is right as it stands, keep it and say why.
 
+## Before something bigger
+
+If the request takes more than one file or one sitting, write down four things first, in a few lines and in your answer, not in a file: what will be true when it's done, which files change, which edges there are, and what you leave out. If one question decides between two ways, ask that one. Then build it in steps that can each be checked, and check each.
+
+## When it doesn't want to work
+
+Reproduce the fault before you change anything. Change one thing at a time, and take back what didn't help. After three failed attempts stop guessing: follow the wrong value back to where it begins. If each repair breaks something else, the approach is wrong, and the user should hear that.
+
 ## Without the hooks
 
 `watchdawg` stands for `python3 "${CLAUDE_SKILL_DIR}/../review/scripts/watchdawg.py"`, called from inside the project. (If that isn't filled in: it is `../review/scripts/watchdawg.py`, seen from the folder of this file. If `python3` doesn't start, as on many Windows computers, take `python`.)
@@ -42,4 +50,6 @@ Watch: strict
 
 - `Watch: off` ends the notes in this project, `on` is how it begins. With `strict` you're also held up once after every bigger change, to go through the request again.
 - A rule is `never`, a regular expression in backticks, the files it holds for, and what to do instead. Each new line is held against it, and lines that were there before are left alone. Try the expression on the code before you write it down, and tell the user which lines it finds today.
+- `Ask: off` ends the questions before commands that can't be taken back. That is for the user to decide: never propose it because a question was in your way.
+- When the user corrects you and it holds beyond this request ("we never do that here"), offer to keep it as a rule. Write it only after they say yes.
 - For the user alone and all of their projects: the plugin's own setting `watch`, in `/plugin`.

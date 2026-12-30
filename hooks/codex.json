@@ -1,0 +1,84 @@
+{
+  "description": "The same as claude.json, for Codex. Codex asks the user to trust these hooks before it runs them",
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "p=python3; [ -n \"$WINDIR\" ] && p=python; command -v \"$p\" >/dev/null || exit 0; exec \"$p\" \"${PLUGIN_ROOT}/skills/review/scripts/watch.py\"",
+            "timeout": 15
+          }
+        ]
+      }
+    ],
+    "SubagentStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "p=python3; [ -n \"$WINDIR\" ] && p=python; command -v \"$p\" >/dev/null || exit 0; exec \"$p\" \"${PLUGIN_ROOT}/skills/review/scripts/watch.py\"",
+            "timeout": 15
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "p=python3; [ -n \"$WINDIR\" ] && p=python; command -v \"$p\" >/dev/null || exit 0; exec \"$p\" \"${PLUGIN_ROOT}/skills/review/scripts/watch.py\"",
+            "timeout": 15
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "apply_patch|Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "p=python3; [ -n \"$WINDIR\" ] && p=python; command -v \"$p\" >/dev/null || exit 0; exec \"$p\" \"${PLUGIN_ROOT}/skills/review/scripts/watch.py\"",
+            "timeout": 15
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "apply_patch|Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "p=python3; [ -n \"$WINDIR\" ] && p=python; command -v \"$p\" >/dev/null || exit 0; exec \"$p\" \"${PLUGIN_ROOT}/skills/review/scripts/watch.py\"",
+            "timeout": 15
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "p=python3; [ -n \"$WINDIR\" ] && p=python; command -v \"$p\" >/dev/null || exit 0; exec \"$p\" \"${PLUGIN_ROOT}/skills/review/scripts/watch.py\"",
+            "timeout": 60
+          }
+        ]
+      }
+    ],
+    "SessionEnd": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "p=python3; [ -n \"$WINDIR\" ] && p=python; command -v \"$p\" >/dev/null || exit 0; exec \"$p\" \"${PLUGIN_ROOT}/skills/review/scripts/watch.py\"",
+            "timeout": 15
+          }
+        ]
+      }
+    ]
+  }
+}

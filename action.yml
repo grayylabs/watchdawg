@@ -1,0 +1,23 @@
+name: Watchdawg
+description: Looks at the new lines of a pull request for code that looks finished and isn't. No AI, no account, and none of your code is run.
+branding: { icon: eye, color: gray-dark }
+inputs:
+  base:
+    description: What to compare with. By default, the branch that the pull request goes into
+    default: ""
+  strict:
+    description: "true: the check fails if something hides a fault. false: it only writes notes"
+    default: "true"
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env: # as settings and not in the command, because whoever opens a pull request chooses the name of a branch
+        BASE: ${{ inputs.base || github.base_ref }}
+        STRICT: ${{ inputs.strict }}
+        HERE: ${{ github.action_path }}
+      run: |
+        if [ -z "$BASE" ]; then echo "Nothing to compare with: give it a base, or run it for pull requests"; exit 0; fi
+        git fetch --quiet --no-tags origin "+refs/heads/$BASE:refs/remotes/origin/$BASE" || true # it may be here already, and if it is nowhere, the look below says so
+        if [ "$(git rev-parse --is-shallow-repository)" = true ]; then git fetch --quiet --unshallow origin || true; fi # with a part of the history it can still compare
+        python3 "$HERE/skills/review/scripts/watchdawg.py" watch --old "origin/$BASE" --github || { code=$?; [ "$STRICT" = false ] && [ "$code" = 1 ] || exit "$code"; }

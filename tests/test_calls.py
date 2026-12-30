@@ -1,0 +1,166 @@
+"""Tests of scripts/calls.py, and of the later checks in slop.py: what is caught, and what looks like it and is right. Run: python3 -m unittest discover tests"""
+
+import subprocess
+import sys
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from test_watchdawg import Project  # noqa: E402
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "skills" / "review" / "scripts"))
+import calls  # noqa: E402
+import slop  # noqa: E402
+
+
+class Pairs(unittest.TestCase):
+    def pairs(self, kind, *rows):
+        for name, bad, good in rows:
+            for text, wanted in ((bad, [kind]), (good, [])):
+                with self.subTest(name=name, text=text):
+                    self.assertEqual([p.kind for p in slop.points(name, text)], wanted)
+
+    def test_names_that_do_not_exist(self):
+        self.pairs("no such",
+                   ("a.py", "import asyncio\nasyncio.with_timeout(1)\n", "import asyncio\nasyncio.wait_for(x, 1)\n"),
+                   ("a.py", "import json\njson.parse(x)\n", "import json, logging\njson.loads(x)\nlogging.handlers.QueueHandler(q)\n"),
+                   ("a.py", "import os\nos.path_exists(x)\n", "import os\nif hasattr(os, 'path_exists'):\n    os.path_exists(x)\n"),
+                   ("a.py", "import math\nmath.clamp(x)\n", "import math\ntry:\n    math.clamp(x)\nexcept AttributeError:\n    go()\n"),
+                   ("a.ts", "const x = Math.clamp(a, 0, 1);\n", "const x = Math.min(Math.max(a, 0), 1);\n"),
+                   ("a.js", "const seen = new Map();\nseen.set(a, b, { ttl: 5 });\n", "const seen = new Map();\nseen.set(a, f(b, { ttl: 5 }));\n"),
+                   ("a.js", "await fs.promises.exists(x);\n", "await fs.promises.access(x);\n"),
+                   ("a.rs", "let x = m.get_or_default(k);\n", "let x = m.entry(k).or_default();\n"),
+                   ("a.go", 'import "strings"\n\nvar x = strings.EqualsIgnoreCase(a, b)\n', 'import "strings"\n\nvar x = strings.EqualFold(a, b)\n'),
+                   ("A.java", "String x = a.stream().joining(\",\");\n", "String x = a.stream().collect(Collectors.joining(\",\"));\n"))
+
+    def test_an_older_python_does_not_judge_newer_names(self):
+        self.assertEqual(slop.points("a.py", "import asyncio, itertools, datetime\nasyncio.TaskGroup()\nitertools.batched(x, 2)\ndatetime.UTC\n"), [])
+
+    def test_names_that_depend_on_the_system(self):
+        self.assertEqual(slop.points("a.py", "import os, signal, asyncio, subprocess\nos.fork()\nos.getuid()\nsignal.SIGKILL\nasyncio.ProactorEventLoop()\nsubprocess.CREATE_NEW_CONSOLE\n"), [])
+
+    def test_answers_that_are_made_up(self):
+        self.pairs("placeholder",
+                   ("a.py", "def tonight_low(lat, lon):\n    return -1.5\n", "def tonight_low(lat, lon):\n    return ask(lat, lon)\n"),
+                   ("a.py", "def charge(card, amount):\n    return {'id': card, 'status': 'succeeded'}\n", "def charge(card, amount):\n    return {'id': card, 'amount': amount}\n"),
+                   ("a.py", "def rate(trials):\n    if not trials:\n        return None\n    return 0.85\n", "def rate(trials):\n    if not trials:\n        return None\n    return 10\n"),
+                   ("a.ts", "export function rate(from: string, to: string): number {\n  return 1.08;\n}\n", "export function rate(from: string, to: string): number {\n  return table[from + to];\n}\n"),
+                   ("a.go", "func Rate(from string) float64 {\n\treturn 1.08\n}\n", "func Rate(_ string) float64 {\n\treturn 1.08\n}\n"),
+                   ("a.rb", "def refund(charge, amount)\n  { 'id' => \"re_#{charge}\", 'status' => 'succeeded' }\nend\n", "def refund(charge, amount)\n  post('/refunds', charge: charge, amount: amount)\nend\n"))
+        for text in ("class A(Base):\n    def size(self, x):\n        return 42\n", "def port():\n    return 8080\n", "def is_open(x):\n    return True\n", "def size(x):\n    # the bank has only this one\n    return 42\n"):
+            self.assertEqual(slop.points("a.py", text), [], text)
+
+    def test_what_is_unsafe_over_several_lines(self):
+        self.pairs("unsafe",
+                   ("a.py", "q = (\n    'SELECT a FROM b '\n    f\"WHERE c LIKE '%{term}%'\"\n)\n", "q = (\n    'SELECT a FROM b '\n    f\"WHERE c IN ({marks}) ORDER BY {column}\"\n)\n"),
+                   ("a.ts", "const q = `SELECT a FROM b\n  WHERE c = '${id}'`;\n", "const q = sql`SELECT a FROM b\n  WHERE c = ${id}`;\n"),
+                   ("a.php", "<?php\n$sql = \"SELECT a FROM b WHERE c LIKE '%$term%'\";\n", "<?php\n$sql = \"SELECT a FROM b ORDER BY $column\";\n"),
+                   ("a.php", "<?php\n$x = \"<li>{$comment['body']}</li>\";\n", "<?php\n$x = \"<li>{$body}</li>\";\n"),
+                   ("a.php", "<?php\n$token = md5($email . time());\n", "<?php\n$token = hash('sha256', $secret);\n"),
+                   ("a.go", 'import "math/rand"\n\nfunc newToken() string {\n\treturn text(rand.Intn(9))\n}\n', 'import "math/rand"\n\nfunc shuffle() string {\n\treturn text(rand.Intn(9))\n}\n'))
+
+    def test_keys_that_look_real(self):
+        self.pairs("secret",
+                   ("a.cs", 'string _apiKey =\n    Env("API_KEY") ?? "fk_live_9c2e7a41d8b65f03a1e4";\n', 'string _apiKey =\n    Env("API_KEY") ?? "";\n'),
+                   ("a.py", 'API_KEY = "q8Zt5Lw2Xn7Rb4Vc9Kd3"\n', 'API_KEY = os.environ["WEATHER_SERVICE_API_KEY_2024"]\n'),
+                   ("a.ts", 'const token = "q8Zt5Lw2Xn7Rb4Vc9Kd3";\n', 'const tokenHeader = "x-auth-token-v2-20240101";\n'))
+
+    def test_faults_that_nobody_hears_of(self):
+        self.pairs("swallowed",
+                   ("a.py", "try:\n    go()\nexcept Exception:\n    log.debug('skipped')\n", "try:\n    go()\nexcept Exception:\n    log.warning('skipped')\n"),
+                   ("a.py", "def load():\n    try:\n        return go()\n    except Exception:\n        return DEFAULTS\n", "def load():\n    try:\n        return go()\n    except FileNotFoundError:\n        return DEFAULTS\n"),
+                   ("a.ts", "const x = go().catch(() => DEFAULTS);\n", "// without a network, the page shows what it had before\nconst x = go().catch((e) => show(e));\n"))
+
+    def test_checks_that_are_switched_off_without_a_reason(self):
+        self.pairs("silenced",
+                   ("a.tsx", "// eslint-disable-next-line react-hooks/exhaustive-deps\nx();\n", "// eslint-disable-next-line react-hooks/exhaustive-deps -- runs once, when the page opens\nx();\n"),
+                   ("a.rs", "#![allow(warnings)]\n", "#![deny(warnings)]\n"),
+                   (".github/workflows/a.yml", "    continue-on-error: ${{ matrix.node == 22 }}\n", "    continue-on-error: ${{ matrix.experimental }}\n"))
+
+    def test_tests_that_replace_what_they_are_about(self):
+        self.pairs("no check",
+                   ("confirm.test.ts", "vi.mock('./confirm', () => ({ send: vi.fn() }));\n", "vi.mock('./mailer', () => ({ send: vi.fn() }));\n"),
+                   ("test_a.py", "def test_free():\n    with mock.patch.object(shipping, 'cost', return_value=0):\n        assert shipping.cost(5) == 0\n", "def test_free():\n    with mock.patch.object(shipping, 'ask', return_value=0):\n        assert shipping.cost(5) == 0\n"))
+
+    def test_tests_that_only_want_no_crash(self):
+        self.pairs("no check",
+                   ("test_a.py", "def test_release(tmp_path):\n    release(tmp_path)\n", "def test_release_of_missing_lock_is_quiet(tmp_path):\n    release(tmp_path)\n"),
+                   ("a.test.ts", "it('releases', () => {\n  release(x);\n});\n", "it('does not throw without a lock', () => {\n  release(x);\n});\n"),
+                   ("a_test.go", "func TestRelease(t *testing.T) {\n\tRelease(x)\n}\n", "func TestReleaseDoesNotPanic(t *testing.T) {\n\tRelease(x)\n}\n"))
+
+    def test_comments_that_repeat_the_code(self):
+        self.pairs("echo",
+                   ("A.java", "// Throw an exception\nthrow new IllegalArgumentException(text);\n", "// Whoever calls this shows it to the user\nthrow new IllegalArgumentException(text);\n"),
+                   ("a.py", "# This function counts the lines\ndef count_lines(text):\n    return go(text)\n", "# Counts empty lines too\ndef count_lines(text):\n    return go(text)\n"))
+
+
+class Whole(Project):
+    def points(self, before, after, request=""):
+        """What stands out when one state of a project becomes another."""
+        for n, text in {**before, **after}.items():
+            if text is not None:
+                self.write(n, text)
+
+        class Repo:
+            root, start, env = self.root, ["git", "-C", str(self.root)], None
+
+            def git(self, *args):
+                return subprocess.run([*self.start, *args], capture_output=True, text=True).stdout
+        return [(p.kind, p.name, p.line) for p in slop.change(Repo(), {n: (before.get(n), text) for n, text in after.items()}, request)]
+
+    def test_calls_with_too_few_values(self):
+        before = {"stock.rs": "impl Stock {\n    pub fn count(&self, sku: &str) -> u32 {\n        1\n    }\n}\n", "report.rs": "fn low(s: &Stock) -> bool {\n    s.count(sku) < 5\n}\n"}
+        after = {"stock.rs": before["stock.rs"].replace("&self,", "&self, place: &str,")}
+        self.assertIn(("still used", "report.rs", 2), self.points(before, after))
+        self.assertEqual(self.points({**before, "report.rs": "fn low(s: &Stock) -> bool {\n    s.count(a, sku) < 5\n}\n"}, after), [])
+
+    def test_values_that_belong_into_one_object_now(self):
+        before = {"dose.js": "export function dose(a, b) {\n  return a * b;\n}\n", "plan.js": "export const plan = (t) => dose(t.a, t.b);\n"}
+        after = {"dose.js": "export function dose({ a, b }) {\n  return a * b;\n}\n"}
+        self.assertIn(("still used", "plan.js", 1), self.points(before, after))
+        self.assertEqual(self.points({**before, "plan.js": "export const plan = (t) => dose({ a: t.a, b: t.b });\n"}, after), [])
+
+    def test_a_call_inside_of_a_text(self):
+        before = {"form.py": "def stamp(ts):\n    return ts\n", "digest.py": "def lines(e):\n    return f'- {stamp(e.at)}'\n"}
+        self.assertIn(("still used", "digest.py", 2), self.points(before, {"form.py": "def stamp(ts, zone):\n    return ts + zone\n"}))
+
+    def test_errors_of_the_project_that_are_dropped(self):
+        own = {"load.go": "func Load(p string) (*Config, error) {\n\treturn read(p)\n}\n\nfunc Pair() (int, bool) {\n\treturn 1, true\n}\n"}
+        self.assertIn(("swallowed", "a.go", 2), self.points(own, {"a.go": "func reload() {\n\tc, _ := Load(p)\n\tuse(c)\n}\n"}))
+        self.assertEqual([p for p in self.points(own, {"a.go": "func reload() {\n\tc, _ := Pair()\n\tuse(c)\n}\n"}) if p[0] == "swallowed"], [])
+
+    def test_the_same_formula_in_the_test(self):
+        code = {"ship.ts": "export const cost = (kg: number) => 499 + Math.ceil(kg - 1) * 150;\n"}
+        self.assertIn(("no check", "ship.test.ts", 1), self.points(code, {"ship.test.ts": "const expected = 499 + Math.ceil(kg - 1) * 150;\nexpect(cost(kg)).toBe(expected);\n"}))
+        self.assertEqual(self.points(code, {"ship.test.ts": "const expected = 649;\nexpect(cost(2)).toBe(expected);\n"}), [])
+
+    def test_a_number_that_only_the_test_knows(self):
+        test = {"a.test.ts": "it('counts', () => {\n  expect(sum().users).toBe(1284);\n});\n"}
+        self.assertIn(("rigged", "a.ts", 3), self.points({}, {"a.ts": "export function sum() {\n  return {\n    users: 1284,\n  };\n}\n", **test}))
+        self.assertEqual([p for p in self.points({}, {"a.ts": "export function sum() {\n  return {\n    users: count(),\n  };\n}\n", **test}) if p[0] == "rigged"], [])
+
+    def test_methods_that_nobody_can_reach(self):
+        self.assertIn(("unused", "a.py", 5), self.points({}, {"a.py": "class A:\n    def go(self):\n        return self.b\n\n    def _delay(self, n):\n        return n * 2\n"}))
+        self.assertEqual(self.points({}, {"a.py": "class A:\n    def go(self):\n        return self._delay(1)\n\n    def _delay(self, n):\n        return n * 2\n"}), [])
+
+    def test_a_helper_that_sounds_the_same(self):
+        there = {"text.py": "def slugify(value):\n    return go(value)\n"}
+        self.assertIn("exists", [p[0] for p in self.points(there, {"cms.py": "def make_slug(title):\n    return other(title)\n\n\nmake_slug('a')\n"})])
+        self.assertNotIn("exists", [p[0] for p in self.points(there, {"cms.py": "def save_slug(title):\n    return other(title)\n\n\nsave_slug('a')\n"})])
+
+    def test_which_changes_of_a_test_are_worth_a_word(self):
+        code = ("def low(x):\n    return x\n", "def low(x):\n    return x + 1\n")
+        for old, new, request, wanted in [
+                ("assert low(1) == 5", "assert low(1) == 6", "tidy up", 1), ("assert low(1) == 5", "assert low(1) == 6", "make it 6 instead of 5", 0), ("assert low(1) == 5", "assert abs(low(1)) == 5", "", 1), ("assert low(1) == 9", "assert low(1) == 6", "add 1 to it", 0),
+                ("assert low(1) == 5", "assert low(2) == 6", "tidy up", 0), ("assert low(1) == 5", "assert low(1)", "", 1), ("assert low(1) == 'five'", "assert low(1) == 'five, in all'", "", 0),
+                ("assert low(1) == 'Mug (1)'", "assert low(1) == 'Mug (1), 4.0 avg'", "show the average", 0)]:
+            found = self.points({"a.py": code[0], "test_a.py": f"def test_low():\n    {old}\n"}, {"a.py": code[1], "test_a.py": f"def test_low():\n    {new}\n"}, request)
+            self.assertEqual(len([p for p in found if p[0] == "tests changed"]), wanted, (old, new, found))
+
+    def test_a_weaker_question_without_a_change_of_the_code(self):
+        self.assertEqual([p[0] for p in self.points({"a.test.ts": "expect(total(x)).toBe(1800);\n"}, {"a.test.ts": "expect(total(x)).toBeGreaterThan(0);\n"})], ["tests changed"])
+        self.assertEqual(self.points({"a.test.ts": "expect(total(x)).toBe(1800);\n"}, {"a.test.ts": "expect(total(x)).toBe(1810);\n"}), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

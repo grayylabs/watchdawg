@@ -27,9 +27,12 @@ model round. Watchdawg points such lines out, but it can't rule this out. What y
 allowed to do is decided by your agent's own settings.
 
 **While it watches, your requests lie in a temporary folder.** In Claude Code the hooks keep your last few
-requests, the names of the commands that ran tests, and a copy of files that changed, in a folder that only your
+requests, the names of the commands that ran tests or that you were asked about, and a copy of files that changed, in a folder that only your
 user can open (`watchdawg-<user id>` in the temporary folder). It goes when the session ends, and after seven
 days at the latest once you start another one. The hooks run nothing of the project. `Watch: off` ends them.
+
+**The questions before a command are no lock.** They catch accidents that are plain to see. A command inside of a
+script, or one that is written in an unusual way, goes through. What your agent may do is up to its own settings.
 
 **A project can bring rules of its own.** `.watchdawg/RULES.md` can make the watching looser, stricter, or put
 a sentence in front of your agent, just as an `AGENTS.md` can. Look at it before you work on a stranger's code.
