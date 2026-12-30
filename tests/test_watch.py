@@ -127,6 +127,8 @@ class Watching(Session):
         self.assertFalse((self.root / ".watchdawg").exists())
         self.assertEqual(self.git("status", "--porcelain").split(), ["??", "pay.py"])
         self.assertEqual(self.git("stash", "list"), "")
+        self.stop(again=True)
+        self.assertEqual([p for p in self.temp.glob("watchdawg-*/*/*") if p.is_dir() and p.parent.name != "python"], [])
         self.hook("SessionEnd")
         self.assertEqual([p.name for p in next(self.temp.glob("watchdawg-*")).iterdir() if p.name != "python"], [])
 
