@@ -10,7 +10,6 @@ import json
 import os
 import re
 import shlex
-import shutil
 import stat
 import subprocess
 import sys
@@ -199,7 +198,7 @@ def on_start(event, memory):
     if event["hook_event_name"] == "SessionStart":
         for old in home().iterdir():  # what sessions left behind that nobody ended
             if old != memory.folder and time.time() - old.stat().st_mtime > 7 * 86400:
-                shutil.rmtree(str(old), ignore_errors=True)
+                away(old)
     root = root_of(event.get("cwd") or os.getcwd())
     level = settings(Folder(root), None)[0] if root else os.environ.get("CLAUDE_PLUGIN_OPTION_WATCH", "on")
     if level != "off":
@@ -352,14 +351,23 @@ def settle(memory, left, risky=()):
         data["warned"] = [x for x in data["warned"] if x not in odd]
     for place in memory.folder.iterdir():
         if place.is_dir():
-            shutil.rmtree(str(place), ignore_errors=True)
+            away(place)
     data.update(roots={}, asked=[], held=[], ran=[])
     return {"systemMessage": "\n".join(said)[:2000]} if said else None
 
 
 def over(event, memory):
     memory.close()  # Windows takes no file away that is still open
-    shutil.rmtree(str(memory.folder), ignore_errors=True)
+    away(memory.folder)
+
+
+def away(folder):
+    """Git writes files that are read-only, and Windows deletes none of those until that is changed."""
+    import prove
+    try:
+        prove.remove(folder)
+    except OSError:  # another session was quicker, or it goes with the next one that starts after a week
+        pass
 
 
 def context(event, text):
