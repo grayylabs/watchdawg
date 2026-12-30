@@ -15,7 +15,15 @@ import look
 OWN = set("asyncio base64 binascii bisect calendar cmath collections contextlib copy csv dataclasses datetime decimal difflib enum fnmatch fractions functools glob gzip hashlib heapq hmac html inspect io ipaddress itertools json logging math mimetypes "
           "operator os pathlib pickle platform pprint queue random re secrets shlex shutil signal socket sqlite3 ssl statistics string struct subprocess sys tempfile textwrap threading time traceback typing unicodedata uuid weakref zipfile zlib".split())
 ELSEWHERE = set("fork forkpty wait waitpid getuid geteuid getgid getegid setuid setgid chown lchown chroot killpg getpgid setsid startfile sched_getaffinity sched_setaffinity getloadavg uname mkfifo statvfs SIGHUP SIGKILL SIGUSR1 SIGUSR2 SIGQUIT SIGALRM SIGCHLD SIGPIPE CTRL_C_EVENT CTRL_BREAK_EVENT "
-                "alarm setitimer pause STARTUPINFO STARTF_USESHOWWINDOW SW_HIDE CREATE_NEW_PROCESS_GROUP CREATE_NO_WINDOW DETACHED_PROCESS getwindowsversion winver AF_UNIX SO_REUSEPORT O_BINARY O_NOFOLLOW O_DIRECTORY geteuid getgroups getresuid memfd_create pidfd_open posix_fadvise posix_fallocate sendfile".split())  # they depend on the system
+                "alarm setitimer pause STARTUPINFO STARTF_USESHOWWINDOW SW_HIDE CREATE_NEW_PROCESS_GROUP CREATE_NO_WINDOW DETACHED_PROCESS getwindowsversion winver AF_UNIX SO_REUSEPORT O_BINARY O_NOFOLLOW O_DIRECTORY geteuid getgroups getresuid memfd_create pidfd_open posix_fadvise posix_fallocate sendfile "
+                "abiflags add_dll_directory BaseChildWatcher chflags clock_getres clock_gettime clock_gettime_ns clock_settime clock_settime_ns confstr confstr_names copy_file_range ctermid dllhandle enum_certificates enum_crls "
+                "environb errorTab eventfd eventfd_read eventfd_write FastChildWatcher fchdir fchmod fchown fdatasync fpathconf fromshare fstatvfs fwalk get_blocking getandroidapilevel getdlopenflags getenvb getgrouplist getitimer "
+                "getpgrp getpriority getrandom getresgid getxattr initgroups ItimerError lchflags lchmod listdrives listmounts listvolumes listxattr lockf major makedev minor mknod MultiLoopChildWatcher nice openpty pathconf "
+                "pathconf_names pidfd_send_signal PidfdChildWatcher pipe2 plock posix_spawn posix_spawnp pread preadv pthread_getcpuclockid pthread_kill pthread_sigmask putenv pwrite pwritev readv recv_fds register_at_fork "
+                "removexattr SafeChildWatcher sched_get_priority_max sched_get_priority_min sched_getparam sched_getscheduler sched_param sched_rr_get_interval sched_setparam sched_setscheduler sched_yield SelectorEventLoop send_fds "
+                "set_blocking setdlopenflags setegid seteuid setgroups sethostname setns setpgid setpgrp setpriority setregid setresgid setresuid setreuid setxattr siginterrupt Sigmasks sigpending sigtimedwait sigwait sigwaitinfo "
+                "socketpair spawnlp spawnlpe spawnv spawnve spawnvp spawnvpe splice statx statx_result struct_rusage struct_siginfo sync sysconf sysconf_names tcgetpgrp tcsetpgrp ThreadedChildWatcher timerfd_create timerfd_gettime "
+                "timerfd_gettime_ns timerfd_settime timerfd_settime_ns ttyname tzset unsetenv unshare wait3 wait4 writev".split())  # not every system has them. From the type descriptions that Python's checkers use (typeshed)
 ONLY_THERE = re.compile(r"^[A-Z_\d]+$|Windows|Proactor|pypy|handle_inheritable|^getsid|^get(e|s)?[ug]id")
 # What came after Python 3.9. An older Python that runs this can't know whether the project has a newer one
 YOUNG = set("AGEN_CLOSED AGEN_CREATED AGEN_RUNNING AGEN_SUSPENDED APRIL AUGUST AndroidVer AsyncContextDecorator BUILTIN_EXCEPTION_LIMIT Barrier Blob BrokenBarrierError BufferFlags CLOCK_MONOTONIC_RAW_APPROX "
@@ -132,7 +140,7 @@ def python(text, came, say):
     for x in ast.walk(tree):
         if isinstance(x, ast.Attribute) and isinstance(x.value, ast.Name) and isinstance(x.ctx, ast.Load) and x.lineno in came and x.value.id in known and x.value.id not in taken and id(x) not in soft:
             module = known[x.value.id]
-            if x.attr not in ELSEWHERE and x.attr not in YOUNG and not ONLY_THERE.search(x.attr) and not x.attr.startswith("__") and not (os.name == "nt" and module in ("os", "signal", "socket", "time")) and not there(module, x.attr) and not re.search(rf"\b{x.value.id}\.{x.attr}\s*=[^=]", text):
+            if x.attr not in ELSEWHERE and x.attr not in YOUNG and not ONLY_THERE.search(x.attr) and not x.attr.startswith("__") and not there(module, x.attr) and not re.search(rf"\b{x.value.id}\.{x.attr}\s*=[^=]", text):
                 say("no such", x.lineno, f"Python's `{module}` has no `{x.attr}`")
 
 

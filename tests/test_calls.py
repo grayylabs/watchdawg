@@ -38,6 +38,13 @@ class Pairs(unittest.TestCase):
 
     def test_names_that_depend_on_the_system(self):
         self.assertEqual(slop.points("a.py", "import os, signal, asyncio, subprocess\nos.fork()\nos.getuid()\nsignal.SIGKILL\nasyncio.ProactorEventLoop()\nsubprocess.CREATE_NEW_CONSOLE\n"), [])
+        # each of these is missing on at least one of Linux, macOS and Windows
+        for module, names in {"os": "getrandom eventfd openpty fchmod listdrives add_dll_directory chflags nice wait3", "signal": "sigwait sigtimedwait pthread_kill", "socket": "socketpair fromshare send_fds", "time": "tzset clock_gettime"}.items():
+            for name in names.split():
+                self.assertEqual(slop.points("a.py", f"import {module}\n{module}.{name}(x)\n"), [], name)
+
+    def test_made_up_names_in_modules_that_depend_on_the_system(self):
+        self.pairs("no such", *(("a.py", f"import {m}\n{m}.{bad}(x)\n", f"import {m}\n{m}.{good}(x)\n") for m, bad, good in (("os", "make_dirs", "makedirs"), ("signal", "on", "signal"), ("socket", "connect", "create_connection"), ("time", "now", "time"))))
 
     def test_answers_that_are_made_up(self):
         self.pairs("placeholder",
