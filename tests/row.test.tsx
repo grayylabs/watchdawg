@@ -47,6 +47,16 @@ test('it asks watch.py once and shows what it says, everywhere', async ($, on) =
   }
 })
 
+test('the desktop app has no reason to set the row aside', async ($, on) => {
+  engine(on, JSON.stringify(REVIEW))
+  await $.turn.complete(DONE)
+  const ui = await band($, 'desktop')
+  // it does so with every row that has a dismiss button, while a card of its own shows. That is at the end of a turn, when this row comes
+  const hide = await ui.find({ type: 'Button', key: 'hide' })
+  expect(hide?.props.label).toBe('Hide')
+  expect(hide?.props.role).toBe(undefined)
+})
+
 test('a press starts the command, and the row is gone', async ($, on) => {
   const calls = engine(on, JSON.stringify(REVIEW))
   await $.turn.complete(DONE)

@@ -58,7 +58,8 @@ export const register: Register = (on, options) => {
         <Text dimColor>Watchdawg</Text>
         <Text>{now.text}</Text>
         <Button key="go" variant="primary" label={now.button} onPress={go} />
-        <Button key="hide" role="dismiss" label="Hide" onPress={hide} />
+        {/* No role="dismiss": the desktop app sets such a row aside while a card of its own shows, as it often does when a turn ends */}
+        <Button key="hide" label="Hide" onPress={hide} />
       </Box>
     )
   })
