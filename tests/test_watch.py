@@ -371,10 +371,10 @@ class Hooks(unittest.TestCase):
         import hosts
         for name, root in (("claude", "CLAUDE"), ("codex", ""), ("cursor", "CURSOR")):
             hooks = json.loads((ROOT / f"hooks/{name}.json").read_text())["hooks"]
-            self.assertEqual({hosts.EVENTS.get(x, x) for x in hooks}, set(watch.STEPS) - ({"PostToolUseFailure"} if name == "codex" else set()))
+            self.assertEqual({hosts.EVENTS.get(x, x) for x in hooks}, set(watch.STEPS) - {"Row"} - ({"PostToolUseFailure"} if name == "codex" else set()))
             for hook in (h for rows in hooks.values() for row in rows for h in row.get("hooks", [row])):
                 self.assertTrue((ROOT / re.search(rf"\$\{{{root}_?PLUGIN_ROOT\}}/([\w./]+)", hook["command"])[1]).is_file())
-            self.assertEqual(json.loads((ROOT / f".{name}-plugin/plugin.json").read_text())["hooks"], f"./hooks/{name}.json")
+            self.assertEqual(json.loads((ROOT / f".{name}-plugin/plugin.json").read_text())["hooks"], ["./hooks/claude.json", "./hooks/claude-row.json"] if name == "claude" else f"./hooks/{name}.json")
         self.assertFalse((ROOT / "hooks/hooks.json").exists(), "Codex and Cursor would load this one on top of their own")
 
     @unittest.skipIf(os.name == "nt", "it's a line for sh")

@@ -4,3 +4,5 @@ __pycache__/
 .env*
 .venv/
 .claude/settings.local.json
+/tsconfig.json
+/.claude-plugin/types/

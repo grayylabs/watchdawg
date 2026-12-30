@@ -28,6 +28,9 @@ MOST_FILES, MOST_CODE = 150, 4_000_000  # changed files that are looked at, and 
 CORRECTS = re.compile(r"^\W*(no|nope|stop|don'?t|never|again|wrong)\b[,.! ]|\b(i|we) (already |have |just )*(said|told you|asked you)\b|\byou (still|again|keep|always) \w+|\bwe (never|always|don'?t) \w+ (\w+ )*(here|in this)\b|\bhow (many times|often)\b", re.I)
 RAN = re.compile(r"\b(pytest|unittest|tox|nox|jest|vitest|mocha|ava|playwright|cypress|rspec|phpunit|pest|ctest|tsc|vue-tsc|mypy|pyright|ruff|eslint|biome|xcodebuild|gradlew?|mvnw?)\b|\b(npm|pnpm|yarn|bun|deno|cargo|go|dotnet|swift|mix|make|just|rake|composer|flutter|dart|zig|bazel|sbt)\s+(run\s+)?[\w:.-]*(test|check|lint|build|vet|clippy|typecheck|verify|ci|spec|analyze)|"
                  r"\b(python[\d.]*|node|ruby|php|perl|deno|bun|tsx|ts-node|go run|cargo run|java|bash|sh)\s+(?!-V|--version)\S|(^|[;&|]\s*)\./\S|\bwatchdawg(\.py)?\W+(run|prove)\b|\bcurl\b.*\blocalhost\b")
+CLEANS = re.compile(r"\b(refactor\w*|clean(ing|ed)?[ -]?up|simplif\w+|tid(y|ied)|restructur\w+|reorgani[sz]\w+|dedup\w*|split (it |this |them )?up)\b", re.I)
+LOOKED = re.compile(r"\bwatchdawg(\.py)?\W+(?!watch\b|check\b)[a-z]")  # a review or a proof, by its commands
+BIG_LINES, BIG_FILES = 300, 10  # more than a person reads in passing
 FAILED = re.compile(r"\b[1-9]\d* (failed|failing|failures?|errors?)\b|^(FAILED|FAIL)\b|\bfailures=[1-9]", re.M)
 
 
@@ -58,7 +61,7 @@ class Memory:
         else:
             self.lock = watchdawg.Repo.wait_for_lock(self.folder / "lock")
         self.file = self.folder / "session.json"
-        self.data = {"asked": [], "roots": {}, "told": [], "held": [], "ran": [], "slow": [], "warned": [], "edits": 0, "held_up": False, "refused": [], "rule": False, "told_rules": False}
+        self.data = {"asked": [], "roots": {}, "told": [], "held": [], "ran": [], "slow": [], "warned": [], "edits": 0, "held_up": False, "refused": [], "rule": False, "told_rules": False, "row": None, "later": []}
         with contextlib.suppress(OSError, ValueError):
             self.data.update(json.loads(self.file.read_text("utf-8")))
 
@@ -226,7 +229,7 @@ def on_prompt(event, memory):
     if not said.strip() or said.lstrip().startswith(("<", OPENING)):  # those come from the program, not from a person
         return None
     data = memory.data
-    data["asked"] = [*data["asked"], said[:3000]][-6:]
+    data["asked"], data["row"] = [*data["asked"], said[:3000]][-6:], None
     data["refused"] = [[command, True] for command, _ in data["refused"]][-20:]  # the user has spoken since
     if CORRECTS.search(said[:400]) and data["told_rules"] and not data["rule"]:
         data["rule"] = True
@@ -352,14 +355,16 @@ def at_end(event, memory):
         lines += sum(len(slop.fresh(old or "", new or "")[0]) for old, new in changes.values())
         strict |= data["roots"][root]["level"] == "strict"
     heavy = [x for x in points if slop.KINDS[x[1].kind][0]]
+    names = [n for changes, _ in all_.values() for n in changes]
     if event.get("status") not in (None, "completed"):  # the user stopped it, or it broke
         return None
     if event.get("stop_hook_active") or data["held_up"] and "loop_count" in event:  # it was held up once, and that is enough
-        return settle(memory, [x for x in heavy if x[0] in data["held"]])
+        left = [x for x in heavy if x[0] in data["held"]]
+        return settle(memory, left, (), next_steps(data, [p for _, p, _ in left], names, lines))
     raised = heavy + [x for x in points if x not in heavy and x[0] not in data["told"]]
     strict = strict and (lines >= 30 or files >= 3)
     if not raised and not strict:
-        return settle(memory, [], dangerous([n for changes, _ in all_.values() for n in changes]) if lines >= 20 else ())
+        return settle(memory, [], dangerous(names) if lines >= 20 else (), next_steps(data, [], names, lines))
     data["held"], data["held_up"] = [k for k, _, _ in raised], True
     data["told"] = [*data["told"], *data["held"]][-2000:]
     say = [f"{OPENING} what changed since the request ({files} file{'s' * (files != 1)}, {lines} new lines). Before you finish:"]
@@ -425,7 +430,39 @@ def dangerous(names):
     return {kind for kind, path, _ in watchdawg.SIGNALS if kind in watchdawg.SEVERE for n in names if re.search(path, n, re.I) and not re.search(watchdawg.TESTS, n, re.I)}
 
 
-def settle(memory, left, risky=()):
+def next_steps(data, left, names, lines):
+    """What is worth doing now, the most urgent first, for the row above the prompt (hooks/row): what it says, its button, and what that starts.
+    The row shows one at a time. A review or a proof that had to wait comes after the next request, and each is offered once."""
+    import look
+    import slop
+    out, code = [], [n for n in names if Path(n).suffix.lower() in look.CODE]
+    points, unrun = [p for p in left if p.kind != "claim"], [p for p in left if p.kind == "claim"]
+    count = lambda n, what: f"{n} {what}{'s' * (n != 1)}"  # noqa: E731
+    if points:
+        files = list(dict.fromkeys(p.name for p in points))
+        # Only places and our own words, nothing out of the code: this is sent as if the user had said it
+        todo = "\n".join(f"- {look.clean(p.name)}:{p.line}: {slop.KINDS[p.kind][2]}" for p in points[:8])
+        out.append({"text": f"{count(len(points), 'point')} left in {look.clean(Path(files[0]).name, 40)}" + (f" and {count(len(files) - 1, 'more file')}" if len(files) > 1 else ""), "button": "Fix",
+                    "prompt": f"Watchdawg still finds something in these places. Put right what is a fault, and tell me in one line why the rest may stay.\n{todo}" + ("\nThen run the project's own checks: none has passed since the last change." if unrun else "")})
+    elif unrun:
+        out.append({"text": f"{count(len(names), 'file')} changed, and no check has passed since", "button": "Run checks",
+                    "prompt": "Run this project's own checks on the code as it is now, and tell me what they say. If one fails, find the cause and put it right."})
+    if any(LOOKED.search(x["what"]) for x in data["ran"]):  # it was reviewed or proven in this very request
+        return out
+    risky = sorted(dangerous(names)) if lines >= 20 else []
+    if risky or code and (lines >= BIG_LINES or len(names) >= BIG_FILES):
+        out.append({"text": f"This change touches {' and '.join(risky)}" if risky else f"{count(lines, 'new line')} in {count(len(names), 'file')}", "button": "Review", "command": "watchdawg:review"})
+    if code and lines >= 20 and CLEANS.search("\n".join(data["asked"])):
+        out.append({"text": "Cleaned up, but not compared with how it worked before", "button": "Prove", "command": "watchdawg:prove"})
+    return out + [x for x in data["later"] if x["command"] not in [y.get("command") for y in out]]
+
+
+def on_row(event, memory):
+    """hooks/row asks what to show, once at the end of a turn."""
+    return memory.data["row"]
+
+
+def settle(memory, left, risky, steps):
     """The work ends here. The user hears what is still there, and the next request begins from what lies in the folder then."""
     data, said = memory.data, []
     if left:
@@ -445,7 +482,7 @@ def settle(memory, left, risky=()):
     for place in memory.folder.iterdir():
         if place.is_dir():
             away(place)
-    data.update(roots={}, asked=[], held=[], ran=[], edits=0, held_up=False, refused=[])
+    data.update(roots={}, asked=[], held=[], ran=[], edits=0, held_up=False, refused=[], row=steps[0] if steps else None, later=[x for x in steps[1:] if "command" in x])
     return {"systemMessage": "\n".join(said)[:2000]} if said else None
 
 
@@ -467,7 +504,7 @@ def context(event, text):
     return {"hookSpecificOutput": {"hookEventName": event["hook_event_name"], "additionalContext": text[:9500]}}
 
 
-STEPS = {"SessionStart": on_start, "SubagentStart": on_start, "UserPromptSubmit": on_prompt, "PreToolUse": before, "PostToolUse": after, "PostToolUseFailure": after, "Stop": at_end, "SessionEnd": over}
+STEPS = {"SessionStart": on_start, "SubagentStart": on_start, "UserPromptSubmit": on_prompt, "PreToolUse": before, "PostToolUse": after, "PostToolUseFailure": after, "Stop": at_end, "SessionEnd": over, "Row": on_row}
 
 
 def by_hand(repo, args):

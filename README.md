@@ -192,6 +192,9 @@ can't fail, linter and pipeline settings that were quietly loosened, code that a
 nobody asked for, and "all tests pass" when nobody ran them. Only new lines count, and no edit is ever
 blocked. The program uses no AI, runs none of your code, and leaves nothing in your project.
 
+When there's a next step worth taking, like a review because the change touches money, Claude Code shows it in
+[a row above the prompt](docs/WATCH.md#the-row-above-the-prompt), with a button. So you don't have to remember the commands below.
+
 You can add rules of your own in `.watchdawg/RULES.md`, and each new line is held against them:
 
 ```

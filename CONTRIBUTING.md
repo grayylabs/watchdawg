@@ -46,6 +46,10 @@ It lives in `skills/review/scripts/`:
 | `guard.py` | commands before which the user is asked |
 | `hosts.py` | turns what Codex and Cursor say into the words of Claude Code, and back |
 
+One thing isn't Python: `hooks/row/register.tsx` draws the row above the prompt, because Claude Code takes only that.
+What the row says is worked out in `watch.py`. After a change there, also run `claude plugin test .`, which our
+pipeline can't do. Claude Code may put a `tsconfig.json` and `.claude-plugin/types/` beside it. They aren't ours.
+
 It has to keep working with nothing but Python 3.9 and git. It must not send anything anywhere, and only
 `prove` and `run` may run the project's code. Run the tests with `./tests/all.sh`. A bug fix needs a test
 that fails without it.
