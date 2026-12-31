@@ -1003,7 +1003,7 @@ def aside(bench, judge):
 
 
 def finish(repo, args, record, verdict, code):
-    record.update(keep=args.keep, probe=[p.name for p in args.probe], when=datetime.datetime.now().astimezone().isoformat(timespec="seconds"), run=args.run_, verdict=verdict)
+    record.update(keep=args.keep, probe=[p.name for p in args.probe], probes=[hashlib.sha256(p.read_bytes()).hexdigest()[:16] for p in args.probe], when=datetime.datetime.now().astimezone().isoformat(timespec="seconds"), run=args.run_, verdict=verdict)
     with open(str(repo.run / "receipts.jsonl"), "a", encoding="utf-8") as f:
         f.write(json.dumps(record, ensure_ascii=False) + "\n")
     return code

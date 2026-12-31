@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-TEXTS = list(ROOT.rglob("*.md"))
+TEXTS = [x for x in ROOT.rglob("*.md") if ".watchdawg" not in x.parts]  # the books of a review quote whatever it reads
 
 
 def front(path):

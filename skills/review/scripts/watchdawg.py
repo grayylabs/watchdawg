@@ -218,7 +218,7 @@ class Repo:
         return [str(self.bash), str(file)]
 
     def release(self):
-        if self.lock is not None:
+        if getattr(self, "lock", None) is not None:
             os.close(self.lock)
             self.lock = None
 
@@ -312,23 +312,41 @@ class Repo:
     def text(self, version, path):
         return self.git("cat-file", "blob", f"{version}:{path}", check=False)
 
-    def ids(self, version, names):
-        """The ids of these files in a version. One that isn't there has none."""
+    def entries_of(self, version, names):
+        """{file: (mode, id)} for these files in a version. One that isn't there is left out."""
         rows = (x.partition("\t") for x in self.git("ls-tree", "-r", "-z", version).split("\0"))
-        return {name: about.split()[-1] for about, _, name in rows if name in names}
+        return {name: (about.split()[0], about.split()[-1]) for about, _, name in rows if name in names}
 
-    def mixed(self, version, other, names):
-        """A version with these files as they are in another one."""
+    def ids(self, version, names):
+        return {name: x[1] for name, x in self.entries_of(version, names).items()}
+
+    def mixed(self, version, files):
+        """A version with other files put in: {file: (mode, id), or None for one that isn't there}."""
         index = self.run / f"index-{secrets.token_hex(4)}"
         env = dict(self.env, GIT_INDEX_FILE=str(index))
-        rows = {name: about.split() for about, _, name in (x.partition("\t") for x in self.git("ls-tree", "-r", "-z", other).split("\0")) if name in names}
         try:
             self.git("read-tree", version, env=env)
-            self.git("update-index", "-z", "--index-info", env=env, given="".join(f"{rows[n][0]} {rows[n][2]}\t{n}\0" if n in rows else f"0 {'0' * 40}\t{n}\0" for n in sorted(names)))
+            self.git("update-index", "-z", "--index-info", env=env, given="".join(f"{x[0]} {x[1]}\t{n}\0" if x else f"0 {'0' * len(version)}\t{n}\0" for n, x in sorted(files.items())))
             return self.git("write-tree", env=env).strip()
         finally:
-            if index.exists():
-                index.unlink()
+            for file in (index, Path(f"{index}.lock")):
+                if file.exists():
+                    file.unlink()
+
+    def both(self, mine, base, theirs):
+        """The id of a text with the changes of two sides. Where they touch the same lines it takes theirs."""
+        files = [self.run / f"side-{secrets.token_hex(4)}" for _ in range(3)]
+        try:
+            for file, x in zip(files, (mine, base, theirs)):
+                file.write_bytes(subprocess.run([*self.start, "cat-file", "blob", x], capture_output=True, cwd=self.root, env=self.env, timeout=self.wait, check=True).stdout)
+            self.git("merge-file", "-q", "--theirs", *map(str, files))
+            return self.git("hash-object", "-w", "--no-filters", "--", str(files[0])).strip()
+        except (subprocess.CalledProcessError, SystemExit):  # no text, for instance
+            return theirs
+        finally:
+            for file in files:
+                if file.exists():
+                    file.unlink()
 
     def texts(self, files):
         """Which of these are text, although git calls them binary: a few odd characters don't make a file binary. Git is asked once for all of them, because there may be thousands."""

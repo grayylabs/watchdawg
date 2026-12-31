@@ -537,9 +537,12 @@ class Commands(Session):
 
     def test_commands_that_nobody_can_take_back(self):
         self.ask("clean up")
-        for command in ("rm -rf ~", "rm -rf /", "sudo rm -fr $HOME/", "rm -r -f ~/*", "rm -rf .git", "git push --force origin main", "git push -f origin HEAD:main", "git push origin +main"):
+        for command in ("rm -rf ~", "rm -rf /", "sudo rm -fr $HOME/", "rm -r -f ~/*", "rm -rf .git", "git push --force origin main", "git push -f origin HEAD:main", "git push origin +main",
+                        "echo hi # note \\\ngit push --force origin main", "if true; then git push --force origin main; fi", "{ git push --force origin main; }", "for x in a; do rm -rf ~; done", "cat > a <<EOF && git push --force origin main\nx\nEOF",
+                        "cat > a <<EOF\n" + "x\n" * 15000 + "EOF\ngit push --force origin main", "cat <<A <<B\n1\nA\n2\nB\ngit push --force origin main", "git push \\\n --force origin main"):
             self.assertTrue(self.before(command), command)
-        for command in ("rm -rf node_modules", "rm -rf ~/project/dist", "rm notes.txt", "git push origin main", "git push --force-with-lease origin main", "git push --force origin my-branch"):
+        for command in ("rm -rf node_modules", "rm -rf ~/project/dist", "rm notes.txt", "git push origin main", "git push --force-with-lease origin main", "git push --force origin my-branch",
+                        "cat > a.md <<\\EOF\ngit push --force origin main\nEOF", "cat <<A <<B\n1\nA\ngit push --force origin main\nB\nls", "echo hi # git push --force origin main", "cat <<x\n" * 9000):
             self.assertEqual(self.before(command), "", command)
 
     def test_a_package_with_almost_the_right_name(self):

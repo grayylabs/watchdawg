@@ -26,10 +26,12 @@ can bring its own settings and hooks, and those take effect as soon as the agent
 model round. Watchdawg points such lines out, but it can't rule this out. What your agent is really
 allowed to do is decided by your agent's own settings.
 
-**While it watches, your requests lie in a temporary folder.** In Claude Code the hooks keep your last
-requests (up to 40, and 3000 characters of each), the commands that ran tests or that you were asked about, a copy of the files that changed since the session
-began, and which faults were named or settled, in a folder that only your user can open (`watchdawg-<user id>` in
-the temporary folder). It goes when the session ends, and after seven days at the latest once you start another one. The hooks run nothing of the project. `Watch: off` ends them.
+**While it watches, your requests lie in a temporary folder.** In Claude Code the hooks keep your last requests (up to 40,
+and 3000 characters of each), and which faults were named or settled. Of a command
+that ran a check or a program they keep its name and the files in it, no options and no values. Of one that you were asked about they keep only a fingerprint. They also keep a copy of your files as they were
+when the session began, uncommitted ones too, and of those that changed since. All of that lies in a folder that only your user
+can open (`watchdawg-<user id>` in the temporary folder). It goes when the session ends, and after seven days at the latest once you start another one.
+The hooks run nothing of the project. `Watch: off` ends the looks and the copies. Your last requests are still noted.
 
 **The row above the prompt speaks for you only when you press.** A button starts a command of Watchdawg, or sends the
 agent a request in our words, with the names and lines of the files it's about. Nothing out of your code is quoted in it.

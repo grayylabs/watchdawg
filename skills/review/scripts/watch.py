@@ -23,6 +23,7 @@ LEVELS = ("off", "on", "strict")
 RULES = ".watchdawg/RULES.md"
 OPENING = "Watchdawg looked at"
 EDITS = ("Edit", "Write", "MultiEdit", "NotebookEdit")
+SHAPE = 3  # of what is remembered. Notes that another version of Watchdawg made in the middle of a session are begun anew
 SLOW = 8  # seconds for one call of git. In a project where that isn't enough only the rules apply
 MOST_FILES, MOST_CODE = 150, 4_000_000  # changed files that are looked at, and bytes of code in which copies are searched
 CORRECTS = re.compile(r"^\W*(no|nope|stop|don'?t|never|again|wrong)\b[,.! ]|\b(i|we) (already |have |just )*(said|told you|asked you)\b|\byou (still|again|keep|always) \w+|\bwe (never|always|don'?t) \w+ (\w+ )*(here|in this)\b|\bhow (many times|often)\b", re.I)
@@ -30,18 +31,16 @@ CHECKS = r"\b(pytest|unittest|tox|nox|jest|vitest|mocha|ava|playwright|cypress|r
 RAN = re.compile(CHECKS + r"|\b(python[\d.]*|node|ruby|php|perl|deno|bun|tsx|ts-node|go run|cargo run|java|bash|sh)\s+(?!-V|--version)\S|(^|[;&|]\s*)\./\S|\bwatchdawg(\.py)?\W+(run|prove)\b|\bcurl\b.*\blocalhost\b")
 CLEANS = re.compile(r"\b(refactor\w*|clean(ing|ed)?[ -]?up|simplif\w+|tid(y|ied)|restructur\w+|reorgani[sz]\w+|dedup\w*|split (it |this |them )?up)\b", re.I)
 THINGS = r"(job|task|script|function|button|command|tool|hook|handler|routine|method|endpoint|step|policy|timer|worker|cron|queue)"
-NOT_WANTED = re.compile(r"(?<!why )(\b(do|does|did) not|\b(don|doesn|didn|won|shouldn|mustn|can|couldn)['’]?t|\b(not|never|without|avoid|no|cannot))\s+((just|even|any|to|do|the|it|you|us|need|want|have|try|trying|going|start|be|time|able)\s+)*$", re.I)  # right before the word: "don't refactor"
+NOT_WANTED = re.compile(r"(?<!why )(\b(do|does|did) not|\b(don|doesn|didn|won|shouldn|mustn)['’]?t|\b(can|couldn)['’]?t(?!\s+(you|we|i)\b)|\b(not|never|without|avoid|no|cannot))\s+((just|even|any|to|do|the|it|you|us|need|want|have|try|trying|going|start|be|time|able)\s+)*$", re.I)  # right before the word: "don't refactor"
 TO_BE_BUILT = re.compile(rf"\b(add|write|create|build|make|need|want)\b.*\b{THINGS}\s+(that|which|to|for)\s+(?!be\s)(\w+\s+)?$", re.I)  # "a script to clean up"
 A_NEW, THING = re.compile(r"(?<!do )(?<!run )(?<!finish )(?<!start )\b(an?|the|this|that|new|add|write|create|build)\s+$", re.I), re.compile(rf"\s+{THINGS}\b(?!\s+by\b)", re.I)  # "a cleanup job"
+WRITTEN_HERE = re.compile(r"^(commit|revert)\b")  # what git's own diary says of a commit that was written in this folder
+MADE_HERE = re.compile(r"^(commit|cherry-pick|revert|am)\b|\((pick|reword|edit|squash|fixup|continue)\):|Merge made by")  # and of one that came about here, whoever wrote it
 TEXTS = (".md", ".mdx", ".markdown", ".rst", ".adoc", ".txt")
 PRESSED = "·"  # stands among the user's words for what a button sent, and is none
 # A message that no person wrote: one that begins with a tag of the program, or is nothing but one tag with a name like theirs
 PROGRAM = re.compile(r"<(task-notification|system-reminder|local-command-|command-|bash-|ci-monitor-event|side-sessions-event|teammate-message|agent-message)|(?s:<([a-z]\w*-[\w-]*)[\s>](?:(?!</\2>).)*</\2>\s*$)|\[SYSTEM NOTIFICATION|Another Claude session sent")
-RULED = re.compile(r"\b(rules?|watch\w*|strict)\b", re.I)  # the user speaks about our own settings
-# ... and wants less of them. That has to be said plainly: "strict mode", "a rule for discounts" and "watch mode" are about the code
-LOOSENED = re.compile(r"\bwatchdawg\b|\bRULES\.md\b|\bwatch(ing)?\b\W{0,3}(is |to )?(off|on)\b|\b(off|stop|disable|end|pause)\b( \w+){0,2} watch(ing|er)?\b(?! mode)|\b(remove|drop|delete|change|loosen|forget|disable|ignore)\b( \w+){0,3} rules?\b", re.I)
 FAILED = re.compile(r"\b[1-9]\d* (failed|failing|failures?|errors?)\b(?! \(\d+ fixed, 0 remaining\))|^(FAILED|FAIL)\b|\bfailures=[1-9]|\berror TS\d+:|^error\[", re.M)
-MOVES = re.compile(r"\bgit\b.*\b(pull|merge|checkout|switch|rebase|cherry-pick)\b", re.S)
 
 
 # ---------------------------------------------------------------- what it remembers
@@ -71,11 +70,12 @@ class Memory:
         else:
             self.lock = watchdawg.Repo.wait_for_lock(self.folder / "lock")
         self.file = self.folder / "session.json"
-        self.data = {"asked": [], "roots": {}, "told": [], "ran": [], "slow": [], "warned": [], "edits": 0, "held_up": False, "refused": [], "rule": False, "told_rules": False, "plain": "", "began": 0,
+        self.data = {"shape": SHAPE, "asked": [], "roots": {}, "told": [], "ran": [], "slow": [], "mute": [], "warned": [], "edits": 0, "held_up": False, "refused": [], "rule": False, "told_rules": False, "plain": "", "began": 0,
                      # for the row above the prompt (row.py), and kept until the session ends
-                     "since": {}, "words": [], "runs": [], "named": {}, "read": {}, "cleaned": {}, "wish": False, "stay": {}, "fixes": {}, "answering": None, "asks": False, "sent": [], "held": {}, "moving": {}, "level": "", "here": None, "hidden": False, "drawn": False}
+                     "since": {}, "words": [], "runs": [], "named": {}, "read": {}, "cleaned": {}, "wish": False, "stay": {}, "fixes": {}, "answering": None, "asks": False, "sent": [], "shown": {}, "held": {}, "accepted": "", "loosened": [], "seen": {}, "level": "", "here": None, "hidden": False, "drawn": False}
         with contextlib.suppress(OSError, ValueError):
-            self.data.update(json.loads(self.file.read_text("utf-8")))
+            kept = json.loads(self.file.read_text("utf-8"))
+            self.data.update(kept if kept.get("shape") == SHAPE else {})
 
     def save(self):
         new = self.folder / "session.new"
@@ -86,13 +86,34 @@ class Memory:
         os.close(self.lock)
 
 
+@contextlib.contextmanager
 def project(memory, root, wait=SLOW):
-    """The project as the review sees it too, but with everything that git has to write in our own folder."""
+    """The project as the review sees it too, but with everything that git has to write in our own folder. Nobody else may look at it until this one is done."""
     import watchdawg
     place = memory.folder / hashlib.sha256(root.encode()).hexdigest()[:16]
     place.mkdir(exist_ok=True)
     os.chdir(root)
-    return watchdawg.Repo(home=place, wait=wait)
+    repo = watchdawg.Repo.__new__(watchdawg.Repo)
+    try:
+        repo.__init__(home=place, wait=wait)
+        yield repo
+    finally:  # also when git was too slow. Else the next look at this project waits for us, in vain
+        repo.release()
+
+
+def visit(memory, root, act, nothing=None):
+    """What `act` finds out about a project, or `nothing` where git can't say. One in which git was too slow isn't asked again: each time would cost the same wait."""
+    slow = memory.data["slow"]
+    if root in slow:
+        return nothing
+    try:
+        with project(memory, root) as repo:
+            return act(repo)
+    except subprocess.TimeoutExpired:
+        slow.append(root)
+    except (OSError, SystemExit):  # its folder is gone, or git can't read it. The row says so
+        pass
+    return nothing
 
 
 def root_of(path):
@@ -121,18 +142,23 @@ def remember(memory, root):
     if root in data["roots"] or root in data["slow"]:
         return
     try:
-        repo = project(memory, root)
-        *said, wrong = settings(repo, None)
-        level, rules, free_ = held_to(data, root, [*said, free(repo)])
-        level = data["level"] or level
-        known, unknown = guard.uncommitted(root) if level != "off" else ([], [])
-        data["roots"][root] = {"tree": repo.tree() if level != "off" else "", "level": level, "rules": rules, "said": said, "when": time.time(), "open": known + unknown, "free": free_, "freed": free(repo)}
-        if level != "off" and root not in data["since"]:
-            begin(data, repo, root, data["roots"][root]["tree"])
-        data["warned"] += [x for x in wrong if x not in data["warned"]]
-        repo.release()
-    except (subprocess.TimeoutExpired, OSError, SystemExit):
+        with project(memory, root) as repo:
+            *said, wrong = settings(repo, None)
+            now = [*said, free(repo)]
+            if data["held"].get(root) and not same_rules(data["held"][root]["file"], now):  # between two requests only the user changes them
+                del data["held"][root]
+            level, rules, free_ = held_to(data, root, now)
+            level = data["level"] or level
+            known, unknown = guard.uncommitted(root) if level != "off" else ([], [])
+            data["roots"][root] = {"tree": repo.tree() if level != "off" else "", "head": repo.commit("HEAD"), "level": level, "rules": rules, "when": time.time(), "open": known + unknown, "free": free_, "file": now}
+            if level != "off" and root not in data["since"]:
+                begin(data, repo, root, data["roots"][root]["tree"])
+            data["warned"] += [x for x in wrong if x not in data["warned"]]
+            data["mute"] = [x for x in data["mute"] if x != root]
+    except subprocess.TimeoutExpired:
         data["slow"].append(root)
+    except (OSError, SystemExit):  # git can't read it now. At the next step it's asked again
+        data["mute"] = [x for x in data["mute"] if x != root] + [root]
 
 
 def begin(data, repo, root, tree=None):
@@ -140,25 +166,46 @@ def begin(data, repo, root, tree=None):
     data["since"][root] = {"tree": tree or repo.tree(), "head": repo.commit("HEAD"), "when": time.time()}
 
 
-def held_to(data, root, said):
-    """[level, rules, no questions?] of a project. What the agent loosened there unasked doesn't count, until the user says so."""
+def held_to(data, root, now):
+    """[level, rules, no questions?] of a project. What was loosened there while the agent worked doesn't count until the user accepts it."""
     kept = data["held"].get(root)
-    return [kept[0], [tuple(x) for x in kept[1]], kept[2]] if kept else said
+    return [kept["keep"][0], [tuple(x) for x in kept["keep"][1]], kept["keep"][2]] if kept else now
+
+
+def same_rules(one_, other):
+    return json.dumps(one_) == json.dumps(other)  # kept ones have lists where new ones have tuples
+
+
+def looser(now, before, said=""):
+    """What asks for less than before, in words. Left out is what the user named themselves behind /watchdawg:watch (`said`). Whose wish the rest was nobody can tell from here."""
+    there, named = {(x[0], x[1]) for x in now[1]}, lambda word: re.search(rf"\b({word}|accept)\b", said, re.I)
+    gone = [x for x in before[1] if (x[0], x[1]) not in there and (x[0], "") not in there and not named("rules?") and x[0].replace("\\", "") not in said.replace("\\", "")]
+    return [f"`Watch: {now[0]}` instead of `{before[0]}`"] * (LEVELS.index(now[0]) < LEVELS.index(before[0]) and not named(now[0])) + [f"{len(gone)} rule{'s' * (len(gone) != 1)} gone"] * bool(gone) + ["`Ask: off`"] * bool(now[2] and not before[2] and not named("ask"))
 
 
 def guarded(data, repo, root):
-    """What holds in this project now. If the agent changed its rules without being asked, the user hears of it, and what it loosened stays."""
-    kept, now = data["roots"].get(root), [*settings(repo, None)[:2], free(repo)]
-    if kept and kept["level"]:
-        level, rules = kept.get("said") or (kept["level"], kept["rules"])
-        before, asked = [level, [tuple(x) for x in rules], kept.get("freed", now[2])], "\n".join(data["asked"])
-        looser = LEVELS.index(now[0]) < LEVELS.index(before[0]) or not set(before[1]) <= set(now[1]) or now[2] and not before[2]
-        if now != before and not (LOOSENED if looser else RULED).search(asked):
-            said = f"{RULES} was changed, and you didn't ask for that"
-            data["warned"] += [said] * (said not in data["warned"])
-            if looser:
-                data["held"].setdefault(root, before)
+    """What holds in this project now. If its rules were loosened while the agent worked, the old ones hold until the user accepts that."""
+    kept, held, now = data["roots"].get(root), data["held"].get(root), [*settings(repo, None)[:2], free(repo)]
+    if kept:
+        before = held["keep"] if held else kept["file"]
+        less = looser(now, before, data["accepted"])
+        if less:
+            data["held"][root] = {"keep": before, "file": now, "what": less}
+            if not held or held["what"] != less:
+                data["loosened"] = [*data["loosened"], root]
+        else:
+            data["held"].pop(root, None)
+    elif held and not same_rules(held["file"], now):
+        del data["held"][root]
     return held_to(data, root, now)
+
+
+def accept(data, root):
+    """The user wants the rules as they stand in the file now."""
+    held, kept = data["held"].pop(root, None), data["roots"].get(root)
+    if held and kept:
+        kept["file"] = held["file"]
+        kept["level"], kept["rules"], kept["free"] = data["level"] or held["file"][0], held["file"][1], held["file"][2]
 
 
 def settings(repo, given):
@@ -256,7 +303,7 @@ def on_start(event, memory):
             if old != memory.folder and time.time() - old.stat().st_mtime > 7 * 86400:
                 away(old)
     root = root_of(event.get("cwd") or os.getcwd())
-    level = memory.data["level"] or (settings(Folder(root), None)[0] if root else os.environ.get("CLAUDE_PLUGIN_OPTION_WATCH", "on"))
+    level = memory.data["level"] or (held_to(memory.data, root, [*settings(Folder(root), None)[:2], False])[0] if root else os.environ.get("CLAUDE_PLUGIN_OPTION_WATCH", "on"))
     if level != "off":
         memory.data["told_rules"] = True
         return context(event, "Watchdawg is beside you while you write code. These rules hold for all code in this session:\n\n" + rules_text())
@@ -277,11 +324,17 @@ def on_prompt(event, memory):
     if not said.strip() or PROGRAM.match(said.lstrip()) or said.lstrip().startswith(OPENING):
         return None
     data = memory.data
-    command = re.match(r"\s*/watchdawg:(?!watch\b)\w+", said)  # its name is no word about our own rules. That of `watch` is one
+    command = re.match(r"\s*/watchdawg:(\w+)", said)
     words = said[command.end():] if command else said
     if not data["asked"]:
         data["wish"] = False
     data["answering"] = None
+    if command and command[1] == "watch":  # with this command the user changes the rules
+        data["accepted"] = one(words)[:3000]
+        for root in [x for x, kept in data["held"].items() if not looser(kept["file"], kept["keep"], data["accepted"])]:
+            accept(data, root)
+    elif not data["asks"]:  # an answer to a question of the agent still belongs to it
+        data["accepted"] = ""
     if not words.strip() or mark(one(words)) in data["sent"]:  # a button was pressed, now or earlier. The names of files and folders in there are no words of the user, and allow nothing
         data["asked"] = [*data["asked"], PRESSED][-6:]
         if not command:
@@ -289,9 +342,7 @@ def on_prompt(event, memory):
         return None
     data["asked"], data["words"] = [*data["asked"], words[:3000]][-6:], [*data["words"], words[:3000]][-40:]
     data["wish"] |= tidying([words[:3000]])
-    data["refused"] = [[command, True] for command, _ in data["refused"]][-20:]  # the user has spoken since
-    if LOOSENED.search(words):
-        data["held"] = {}
+    data["refused"] = [[x, True] for x, _ in data["refused"]][-20:]  # the user has spoken since
     if CORRECTS.search(said[:400]) and data["told_rules"] and not data["rule"]:
         data["rule"] = True
         return context(event, "Watchdawg: this may be a correction that holds beyond this request. If it is, do what the user asks first. Then offer in one line to keep it: a line in .watchdawg/RULES.md if a pattern can find it, else in the project's file for agents. Write it only if they say yes. If it isn't, don't mention this.")
@@ -306,15 +357,18 @@ def before(event, memory):
         return None
     import guard
     data["began"] = time.time()
-    if MOVES.search(command):
-        come(memory, [x for x in places(event) if x in data["since"]])
+    import checks
+    base = event.get("cwd") or os.getcwd()
+    behind = checks.follows(command, base)
+    if behind:  # the check may have seen other code than what lies there afterwards. If git put it there and back again, nobody knows which
+        data["seen"] = dict([*data["seen"].items(), (mark(command), trees(memory, {x["root"] for x in checks.found(command, base, root_of)}) if behind != "git" else {})][-5:])
     root = root_of(event.get("cwd") or os.getcwd())
     kept = data["roots"].get(root) or {}
-    if kept.get("level") == "off" or kept.get("free") or [command, True] in data["refused"] or wanted(command, data["asked"]):
+    if kept.get("level") == "off" or kept.get("free") or [mark(command), True] in data["refused"] or wanted(command, data["asked"]):
         return None
     why = guard.reason(command, event.get("cwd") or os.getcwd(), {r: x.get("open", []) for r, x in data["roots"].items()})
     if why:
-        data["refused"] = [x for x in data["refused"] if x[0] != command] + [[command, False]]
+        data["refused"] = [x for x in data["refused"] if x[0] != mark(command)] + [[mark(command), False]]
         return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "ask", "permissionDecisionReason": "Watchdawg: " + why}}
 
 
@@ -327,33 +381,33 @@ def wanted(command, asked):
 def after(event, memory):
     """An edit was made: look at the lines that are new in this file. A command was run: note how it ended."""
     data, given, answer = memory.data, event.get("tool_input") or {}, event.get("tool_response")
-    base = event.get("cwd") or ""
+    base = event.get("cwd") or os.getcwd()
     if event.get("tool_name") not in EDITS:
         import checks
         import guard
-        command = guard.no_texts(given.get("command", ""))
+        raw = given.get("command", "")
+        command, before_ = guard.no_texts(raw), data["seen"].pop(mark(raw), None)
         if not data["plain"] and data["began"] and data["level"] != "off" and any(ungoverned(base, x) for x in written(base, command, data["began"])):
             data["plain"] = base
-        if data["moving"]:
-            came(memory)
         if re.search(r"\bwatchdawg(\.py)?\b.*\bcover\b", command):  # what was read is noted now: the next review begins new books
             import row
             row.board(event, memory)
         if event.get("is_interrupt"):  # the user stopped it, so it says nothing
             return None
-        found = checks.found(command, base, root_of)
-        if found or RAN.search(command):
-            printed = str(answer.get("stdout", "")) + str(answer.get("stderr", "")) if isinstance(answer, dict) else ""
-            well = event["hook_event_name"] == "PostToolUse"
-            good, tool = well and not FAILED.search(printed[-20000:]), RAN.search(command)
-            told = event.get("error") if isinstance(event.get("error"), str) else ""
-            roots = {x["root"] for x in found} or {root_of(x[0]) for x in checks.steps(command, base)}
-            run = {"what": given["command"][:200], "tool": tool[0].lower() if tool else found[0]["label"], "good": good, "when": time.time(), "edits": data["edits"], "roots": sorted(roots)}
-            data["ran"] = [*data["ran"], run][-30:]
+        found, tool = checks.found(command, base, root_of), RAN.search(command)
+        if found or tool:
+            printed = (str(answer.get("stdout", "")) + str(answer.get("stderr", "")) if isinstance(answer, dict) else "")[-20000:]
+            told, well = event["error"][-20000:] if isinstance(event.get("error"), str) else printed, event["hook_event_name"] == "PostToolUse"
+            says_failed, now = bool(FAILED.search(told)), time.time()
+            good, ran_ = well and not says_failed, checks.steps(command, base)
+            roots = {x["root"] for x in found} or {root_of(x["folder"]) for x in ran_}
+            what = found[-1]["label"] if found else checks.named_step(ran_, RAN) if ran_ else "a command"
+            data["ran"] = [*data["ran"], {"what": what, "tool": mark(tool[0].lower() if tool else found[0]["label"]), "good": good, "when": now, "edits": data["edits"], "roots": sorted(roots)}][-30:]
             # One in the background ends later, and one that isn't installed has checked nothing
-            if found and not given.get("run_in_background") and (well or not checks.NOT_THERE.search(printed + told)):
-                rows = [dict(x, good=checks.verdict(good, printed, command, x)) for x in found]
-                data["runs"] = [*data["runs"], {"good": good, "when": run["when"], "checks": rows, "trees": trees(memory, {x["root"] for x in found})}][-100:]
+            later = given.get("run_in_background") or isinstance(answer, dict) and answer.get("backgroundTaskId")
+            if found and not later and (well and found[-1]["good"] or not checks.missing(told)):
+                rows, there = [dict(x, ok=checks.verdict(well, says_failed, printed, x, len(found) == 1)) for x in found], trees(memory, {x["root"] for x in found})
+                data["runs"] = [*data["runs"], {"when": now, "checks": rows, "trees": {root: [tree] if before_ is None else [before_[root], tree] for root, tree in there.items() if before_ is None or root in before_}}][-100:]
             return None if good else stuck(event, data)
         return None
     if event["hook_event_name"] == "PostToolUseFailure":
@@ -367,45 +421,81 @@ def after(event, memory):
 
 
 def trees(memory, roots):
-    """How these projects look at this moment."""
-    out = {}
-    for root in roots:
-        if root in memory.data["since"]:
-            with contextlib.suppress(subprocess.TimeoutExpired, OSError, SystemExit):  # then nobody knows which code that check saw, and it doesn't count
-                repo = project(memory, root)
-                out[root] = repo.tree()
-                repo.release()
-    return out
+    """How these projects look at this moment. One that can't be read is left out: then nobody knows which code a check saw."""
+    out = {root: visit(memory, root, lambda repo: repo.tree()) for root in roots if root in memory.data["since"] and memory.data["roots"].get(root, {}).get("level") != "off"}
+    return {root: tree for root, tree in out.items() if tree}
 
 
-def come(memory, roots):
-    """Before git brings other versions of the files: how do they look?"""
-    data = memory.data
-    data["moving"] = {root: [tree, project(memory, root).commit("HEAD")] for root, tree in trees(memory, roots).items()}
+def begun(repo, start):
+    """The beginning, with what came from others since: (version, the commit on which this session's own work stands, "" without one).
+
+    `git pull`, a merge or another branch bring commits that weren't made here: they are older than the session, or somebody else wrote them. What they did
+    to a file belongs to the beginning. Git's history tells which they are, however they came. It is asked anew only when it has grown.
+    What came as text and was committed here (a squash) counts as this session's: nobody can tell it from its own."""
+    now, more = repo.commit("HEAD"), (repo.git("rev-parse", "-q", "--verify", "MERGE_HEAD", check=False) or "").strip()  # a merge that waits for somebody to solve its conflicts
+    if not now or now == start["head"] and not more:
+        return start["tree"], start["head"]
+    if start.get("moved", [])[:2] != [now, more]:
+        start["moved"] = [now, more, *moved(repo, start, now, more)]
+    return tuple(start["moved"][2:])
 
 
-def came(memory):
-    """After `git pull` and the like: what came from commits that are older than our beginning is nobody's work of today. There, the beginning moves along."""
-    data, moving = memory.data, memory.data["moving"]
-    data["moving"] = {}
-    for root, (old, head) in moving.items():
-        with contextlib.suppress(subprocess.TimeoutExpired, OSError, SystemExit):  # then it counts as changed, as before
-            repo = project(memory, root)
-            new, now = repo.tree(), repo.commit("HEAD")
-            changed_ = repo.names(old, new) if head and now != head else ()
-            for start in (data["since"].get(root), data["roots"].get(root)) if changed_ else ():
-                if start and start["tree"]:
-                    rows = repo.git("log", "--no-renames", "--no-merges", "--name-only", "-z", "--format=%x01%ct", f"{head}...{now}").split("\x01")[1:]
-                    late, all_ = set(), set()
-                    for when, names in ((x.partition("\0")[0].strip(), x.partition("\0")[2].strip("\n\0")) for x in rows):
-                        names = {n.lstrip("\n") for n in names.split("\0") if n.strip()}
-                        all_ |= names
-                        late |= names if int(when) >= int(start["when"]) else set()  # git counts in whole seconds
-                    theirs = (changed_ & all_) - late - repo.names(start["tree"], old)  # and nobody had touched it here
-                    if theirs == repo.names(start["tree"], new) and "head" in start:
-                        start["head"] = now
-                    start["tree"] = repo.mixed(start["tree"], new, theirs)
-            repo.release()
+def moved(repo, start, now, more):
+    import watchdawg
+    old = start["head"]
+    base = (repo.git("merge-base", old, now, check=False) or "").strip() if old else ""
+    since = [now, *[more] * bool(more), *[f"^{old}"] * bool(old)]
+    said = repo.git("log", "-c", "--raw", "--no-abbrev", "--no-renames", "--topo-order", "-z", "--format=%x01%H %ct%x02%ae%x02%ce%x02", *since, "--", check=False)
+    if said is None:  # git has lost the commit of the beginning
+        return start["tree"], old
+    diary = [x.partition(" ") for x in (repo.git("log", "-g", "-n", "1000", "--format=%H %gs", "HEAD", "--", check=False) or "").split("\n")]
+    written_, here = ({id_ for id_, _, what in diary if wanted_.search(what)} for wanted_ in (WRITTEN_HERE, MADE_HERE))
+    me = re.search(r"<(.*)>", repo.git("var", "GIT_COMMITTER_IDENT", check=False) or "")
+    own, others, theirs = [], [], {}
+    for row in said.split("\x01")[1:]:
+        about, wrote, brought, files = row.split("\x02", 3)
+        id_, when = about.split()
+        # git counts in whole seconds. A commit that was only carried here (a rebase, a cherry-pick) belongs to whoever wrote it
+        if int(when) >= int(start["when"]) and (id_ in written_ or wrote.lower() == brought.lower() and (id_ in here or me and me[1].lower() == wrote.lower())):
+            own.append(id_)
+            continue
+        others.append(id_)
+        fields = files.strip("\n\0").split("\0")
+        for kind, name in zip(fields[::2], fields[1::2]):
+            kind = kind.strip("\n").lstrip(":").split()
+            half = len(kind) // 2  # first the modes of the old files and of the new one, then their ids
+            theirs.setdefault(name, []).append([(mode, x) if x.strip("0") else None for mode, x in ((kind[0], kind[half]), (kind[half - 1], kind[-2]))])
+    last = others[0] if others else base
+    if own and others and set(own) & set(repo.git("rev-list", *[last if x == now else x for x in since if x != more]).split()):
+        last = (repo.git("rev-parse", "-q", "--verify", f"{own[-1]}^", check=False) or "").strip()  # somebody went on from this session's work. So the commit before all of it
+    none = repo.git("mktree").strip()
+    names = set(theirs) | (repo.names(base or none, old) if old and base != old else set())  # on another branch, what only the old one had is gone, and nobody took it away
+    names = {n for n in names if not watchdawg.by_name(n)}  # nobody looks at those anyway, and they are long
+    was, left, there, folder = (repo.entries_of(x or none, names) for x in (old, base, start["tree"], repo.tree()))
+    new = {}
+    for n in names:
+        # Did the commits from before come along (a rebase, an amended commit), or were they left behind (another branch)? That one is right which is nearer to what is there now
+        both = [there.get(n)] + [onto(repo, there.get(n), was.get(n), left.get(n))] * (was.get(n) != left.get(n))
+        for before_, came in reversed(theirs.get(n, [])):  # the newest one comes first
+            both = [onto(repo, x, before_, came) for x in both]
+        new[n] = both[0] if len(both) < 2 or both[0] == both[1] else folder.get(n) if folder.get(n) in both else min(both, key=lambda x: distance(repo, x, folder.get(n)))
+    return repo.mixed(start["tree"], new) if new else start["tree"], last
+
+
+def onto(repo, mine, was, came):
+    """A file with what somebody did to it: {mine: as it is without that, was: what they began with, came: what they made of it}. All are (mode, id) or None."""
+    if mine == was or mine == came:
+        return came
+    if came == was or was and not mine:  # without the file at the beginning it is this session's, whoever went on with it
+        return mine
+    return (came[0], repo.both(mine[1], was[1], came[1])) if mine and was and came else came
+
+
+def distance(repo, one_, other):
+    """How many lines lie between two files."""
+    import row
+    text = lambda x: repo.git("cat-file", "blob", x[1], check=False) or "" if x else ""  # noqa: E731
+    return 0 if one_ == other else 1 + sum(row.size(text(one_), text(other)))
 
 
 def written(base, command, since):
@@ -448,7 +538,6 @@ def stuck(event, data):
 
 def edited(memory, base, name):
     """What stands out in the new lines of one file."""
-    import slop
     import watchdawg
     data, file = memory.data, Path(os.path.realpath(os.path.join(base, name)))
     root = root_of(file)
@@ -458,13 +547,16 @@ def edited(memory, base, name):
     name = file.relative_to(root).as_posix()
     if name.startswith(".watchdawg/") or watchdawg.by_name(name):
         return None
-    repo = project(memory, root)
-    if repo.git("check-ignore", "-q", "--", name, check=False) is not None:
-        return None
-    text, old = slop.read(repo, name).replace("\r\n", "\n"), (repo.text(kept["tree"], name) or "").replace("\r\n", "\n")
+    return visit(memory, root, lambda repo: look_at(memory, repo, root, name, kept) if repo.git("check-ignore", "-q", "--", name, check=False) is None else None)
+
+
+def look_at(memory, repo, root, name, kept):
+    """The points in one file, as far as the agent hasn't heard of them."""
+    import slop
+    data = memory.data
+    text, old = slop.read(repo, name).replace("\r\n", "\n"), (repo.text(begun(repo, kept)[0], name) or "").replace("\r\n", "\n")
     new = slop.fresh(old, text)[0]
     found = slop.points(name, text, old, ready(kept["rules"]), new) + slop.twins(repo, name, text, old, new) + slop.bar(name, old, text, "\n".join(data["asked"]))
-    repo.release()
     fresh = [p for p in found if slop.KINDS[p.kind][1] and key(p, root, text) not in data["told"]]
     if fresh:
         data["told"] += [key(p, root, text) for p in fresh]
@@ -486,16 +578,29 @@ def gather(event, memory, root):
     if kept["level"] == "off":
         return {}, []
     try:
-        repo = project(memory, root)
-        files, _ = changed(repo, kept["tree"])
-        guarded(data, repo, root)
-        found = everything(repo, files, "\n".join(data["asked"]), ready(kept["rules"])) + unproven(repo, root, files, data, event.get("last_assistant_message") or "") if files else []
-        found += unseen(files, data["ran"]) if kept["level"] == "strict" else []
-        repo.release()
-        return files, found
-    except (subprocess.TimeoutExpired, OSError, SystemExit):
+        with project(memory, root) as repo:
+            files, _ = changed(repo, begun(repo, kept)[0])
+            guarded(data, repo, root)
+            found = everything(repo, files, "\n".join(data["asked"]), ready(kept["rules"])) + unproven(repo, root, files, data, event.get("last_assistant_message") or "") if files else []
+            return files, found + (unseen(files, data["ran"]) if kept["level"] == "strict" else [])
+    except subprocess.TimeoutExpired:
         data["slow"].append(root)
-        return {}, []
+    except (OSError, SystemExit):
+        data["mute"] = [x for x in data["mute"] if x != root] + [root]
+    return {}, []
+
+
+def gone(data):
+    """Drops the projects whose folder isn't there any more: a copy that was made for a while."""
+    for name in ("roots", "since", "held"):
+        for root in [x for x in data[name] if not Path(x).is_dir()]:
+            del data[name][root]
+
+
+def only_asks(said, named):
+    """A turn that ends with a question is no answer yet, unless it named one of the files before that: then it said why something there may stay."""
+    first, _, last = said.strip().rpartition("\n\n")
+    return (last or first).rstrip(" *_)\n").endswith("?") and not any(Path(k.partition("\t")[0]).name in first for there in named.values() for k in there)
 
 
 def at_end(event, memory):
@@ -504,7 +609,8 @@ def at_end(event, memory):
     import slop
     data, points, files, strict, grown = memory.data, [], 0, False, {}
     cwd = event.get("cwd") or os.getcwd()
-    data["asks"] = (event.get("last_assistant_message") or "").rstrip(" *_\n").endswith("?")  # then it hasn't answered yet
+    data["asks"] = only_asks(event.get("last_assistant_message") or "", data["named"])
+    gone(data)
     data["here"] = root_of(cwd) if root_of(cwd) == root_of(os.environ.get("CLAUDE_PROJECT_DIR") or cwd) else ""  # the shell went elsewhere: then each project is named
     all_ = {root: gather(event, memory, root) for root in list(data["roots"])}
     for root, (changes, found) in all_.items():
@@ -559,11 +665,11 @@ def unproven(repo, root, files, data, said):
         return []
     last = max(code, key=lambda n: os.path.getmtime(str(repo.root / n)))
     since = [x for x in data["ran"] if x["when"] >= os.path.getmtime(str(repo.root / last)) and root in x.get("roots", [root])]
-    claim, failed = facts.said(said), checks.labels(checks.state(data["runs"], root, bool)["failed"])
+    claim, failed = facts.said(said), checks.state(data["runs"], root, bool)["failed"]
     if since and since[-1]["good"]:
-        what = f"`{look.clean(failed[-1], 80)}` failed, and nothing that covers it has passed since" if claim and failed else ""
+        what = f"{checks.named(failed[-1])} failed, and hasn't passed since" if claim and failed else ""
     elif since:
-        what = f"the last run after the change failed: `{look.clean(since[-1]['what'], 80)}`" if claim else ""
+        what = f"the last run after the change failed: `{look.clean(since[-1]['what'], 100)}`" if claim else ""
     elif claim:
         what = f"you say `{look.clean(claim[0][1], 80)}`, and nothing was run since this file was changed"
     else:
@@ -601,10 +707,10 @@ def dangerous(names):
     return {kind for kind, path, _ in watchdawg.SIGNALS if kind in watchdawg.SEVERE for n in names if re.search(path, n, re.I) and not re.search(watchdawg.TESTS, n, re.I)}
 
 
-def risks(files, grown):
-    """The kinds of sensitive code in which 20 new lines or more were written. A text about money moves none."""
+def risks(files, lines):
+    """The kinds of sensitive code in which 20 lines or more were written or taken out. lines: how many in each file. A text about money moves none."""
     sore = [n for n in files if Path(n).suffix.lower() not in TEXTS and dangerous([n])]
-    return dangerous(sore) if sum(grown[n][0] for n in sore) >= 20 else set()
+    return dangerous([n for n in sore if lines[n]]) if sum(lines[n] for n in sore) >= 20 else set()
 
 
 def mark(text):
@@ -613,13 +719,10 @@ def mark(text):
 
 def risky(memory, root, files, grown):
     """The kinds of sensitive code in this change that nobody has reviewed."""
-    kinds = risks(files, grown)
+    kinds = risks(files, {n: sum(x) for n, x in grown.items()})
     if kinds and Path(root, ".watchdawg/run/scope.json").is_file():
         import row
-        with contextlib.suppress(subprocess.TimeoutExpired, OSError, SystemExit):
-            repo = project(memory, root)
-            kinds = risks(files, row.new(row.nobody_read(memory, repo, root, files, grown), grown))
-            repo.release()
+        return visit(memory, root, lambda repo: risks(files, {n: left for n, (left, _) in row.nobody_read(memory, repo, root, files).items()}), kinds)
     return kinds
 
 
@@ -638,34 +741,55 @@ def on_row(event, memory):
     import row
     data, do, root = memory.data, event.get("do"), event.get("root")
     data["drawn"] = bool(event.get("drawn"))
+    if event.get("watch") in LEVELS:
+        os.environ["CLAUDE_PLUGIN_OPTION_WATCH"] = event["watch"]  # Claude Code gives it to hooks only, and the row is none
+    gone(data)
     if do in LEVELS:
         relevel(memory, do, event.get("cwd") or os.getcwd())
     elif do == "fresh" and root in data["since"]:
-        for name in ("named", "stay", "cleaned", "read"):
+        for name in ("named", "stay", "shown", "cleaned", "read"):
             data[name].pop(root, None)
-        data["runs"] = [x for x in data["runs"] if all(c["root"] != root for c in x["checks"])]
-        repo = project(memory, root)
-        begin(data, repo, root)
-        repo.release()
+        forget(data, root)
+        visit(memory, root, lambda repo: begin(data, repo, root))
     elif do in ("hide", "show"):
         data["hidden"] = do == "hide"
+    elif do == "leave" and event.get("gate") == "Rules":
+        accept(data, root)
+    elif do == "leave" and event.get("gate") == "Points":
+        data["stay"][root] = data["shown"].get(root, [])
+    elif do == "leave" and event.get("gate") == "Checks":
+        forget(data, root, lambda x: not x["ok"])
+    elif do == "leave" and event.get("gate") == "Behaviour":
+        data["cleaned"].pop(root, None)
+    if do:
+        memory.save()  # what the user chose holds, also if the row takes too long now
     if event.get("ended") not in (None, "answer"):
         data["answering"] = None  # it was stopped, so it explained nothing
     return row.board(event, memory)
 
 
+def forget(data, root, some=lambda x: True):
+    """Checks of this project, and of no other one that ran in the same line."""
+    for run in data["runs"]:
+        run["checks"] = [x for x in run["checks"] if x["root"] != root or not some(x)]
+    data["runs"] = [x for x in data["runs"] if x["checks"]]
+
+
 def relevel(memory, level, cwd):
     """How closely to look from now on, in this session, also when the agent is in the middle of its work. The project's own level is no choice of the user's."""
+    import guard
     data, here = memory.data, root_of(cwd)
     data["level"] = "" if level == held_to(data, here, [*settings(Folder(here or cwd), None)[:2], False])[0] else level
-    for root, kept in data["roots"].items():
-        repo = project(memory, root)
-        kept["level"] = data["level"] or held_to(data, root, [*settings(repo, None)[:2], False])[0]
+    def look(repo, root, kept):
+        was, kept["level"] = kept["level"], data["level"] or held_to(data, root, [*settings(repo, None)[:2], False])[0]
         if kept["level"] != "off":
+            if was == "off":
+                kept["open"] = [x for some in guard.uncommitted(root) for x in some]
             kept["tree"] = kept["tree"] or repo.tree()
             if root not in data["since"]:
                 begin(data, repo, root, kept["tree"])
-        repo.release()
+    for root, kept in data["roots"].items():
+        visit(memory, root, lambda repo, root=root, kept=kept: look(repo, root, kept))
 
 
 def settle(memory, left, risky, changes, grown):
@@ -681,11 +805,19 @@ def settle(memory, left, risky, changes, grown):
     if slow:
         said.append(f"Watchdawg: git takes too long in {slow[0]}, so there only the rules apply and nothing is checked.")
         data["warned"] += slow
+    mute = [x for x in data["mute"] if x not in data["warned"] and Path(x).is_dir()]
+    if mute:
+        said.append(f"Watchdawg: git can't read {mute[0]}, so nothing was checked there.")
+        data["warned"] += mute
     if data["plain"] and root_of(data["plain"]):  # it was put under git on the way
         data["plain"] = ""
     if data["plain"] and data["plain"] not in data["warned"]:
         said.append(f"Watchdawg: {Path(data['plain']).name} isn't under git, so there only the rules apply and nothing is checked. In a project with git it looks at each change.")
         data["warned"].append(data["plain"])
+    for root in dict.fromkeys(x for x in data["loosened"] if x in data["held"]):
+        how = "open the details of the row above the prompt and press Accept" if data["drawn"] and not data["hidden"] else "use `/watchdawg:watch accept`, or begin a new session"
+        said.append(f"Watchdawg: {RULES} in {Path(root).name} asks for less than before the agent worked: {', '.join(data['held'][root]['what'])}. The old rules hold until you accept it. For that, {how}.")
+    data["loosened"] = []
     odd = [x for x in data["warned"] if x.startswith(RULES)]
     if odd:
         said.append("Watchdawg: " + odd[0])
@@ -693,7 +825,7 @@ def settle(memory, left, risky, changes, grown):
     if data["wish"]:  # the row asks for a proof until each of these was compared
         for root, files in changes.items():
             data["cleaned"][root] = sorted({*data["cleaned"].get(root, ()), *(n for n in of_code(files) if any(grown[root][n]))})
-    data.update(roots={}, asked=[], ran=[], edits=0, held_up=False, refused=[])
+    data.update(roots={}, asked=[], ran=[], edits=0, held_up=False, refused=[], mute=[])
     return {"systemMessage": "\n".join(said)[:2000]} if said else None
 
 

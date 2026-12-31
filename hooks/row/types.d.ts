@@ -8,7 +8,7 @@ export type Gate = Step & {
   brief: string
   text: string
   lines?: string[]
-  leave?: boolean
+  leave?: string // the words on the button with which the user lets it be
 }
 
 /** One project in which something changed. `step` is the gate to go through next. */

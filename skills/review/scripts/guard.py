@@ -4,7 +4,6 @@ Only what is plain to see: a command that hides in a script or a variable isn't 
 Python's standard library and git, nothing else, and no model."""
 
 import contextlib
-import io
 import os
 import re
 import shlex
@@ -14,32 +13,55 @@ from pathlib import Path
 import popular
 
 RISKY = re.compile(r"\b(rm|git|npm|pnpm|yarn|bun|npx|pip3?|uv|poetry|pipx)\b")
+MARK = re.compile(r"(?<!<)<<(?!<)-?[ \t]*(['\"\\]?)([\w.-]+)['\"]?")
+SPEECH = {"do", "then", "else", "elif", "if", "while", "until", "for", "case", "{", "}", "done", "fi", "esac", "!"}  # words of the shell itself, before a command
 INSTALLS = {"npm": {"install", "i", "add"}, "pnpm": {"add", "install", "i"}, "yarn": {"add"}, "bun": {"add", "install", "i"}, "pip": {"install"}, "pip3": {"install"}, "uv": {"add"}, "poetry": {"add"}, "pipx": {"install"}}
 
 
 def no_texts(command):
-    """A command without what is only text in it: a file that is written with `cat <<EOF` runs nothing."""
-    return re.sub(r"(?s)<<-?\s*(['\"]?)(\w+)\1.*?\n\s*\2\b", " ", command)
+    """A command without what is only text in it: a file that is written with `cat <<EOF` runs nothing. What stands behind the mark in its first line does."""
+    rows, out, n = command.split("\n"), [], 0
+    ends = {x.strip(" \t") for x in rows}
+    while n < len(rows):
+        row, n = rows[n], n + 1
+        for m in MARK.finditer(row):
+            if m[2] in ends:  # without its end it is no such text, or one that nobody has finished
+                stop = next((k for k in range(n, len(rows)) if rows[k].strip(" \t") == m[2]), None)
+                n = n if stop is None else stop + 1
+        out.append(MARK.sub(lambda m: " " if m[2] in ends else m.group(), row))
+    return "\n".join(out)
 
 
-class Lines(io.StringIO):
-    def readline(self, *_):
-        """What shlex skips as a remark ends before the end of the line, not after it: there the next command begins."""
-        at, text = self.tell(), self.getvalue()
-        end = text.find("\n", at)
-        self.seek(len(text) if end < 0 else end)
-        return ""
+def no_remarks(text):
+    """Without what stands behind a `#`, and with long lines in one piece. Only at the beginning of a word a `#` begins a remark, and in quotes it doesn't. In a remark a `\\` at the end joins nothing."""
+    out, quote, n, begins = [], "", 0, True
+    while n < len(text):
+        x = text[n]
+        if x == "\\" and quote != "'":
+            joined = text[n + 1:n + 2] == "\n"
+            out.append(" " if joined else text[n:n + 2])
+            n, begins = n + 2, joined
+            continue
+        if x == "#" and not quote and begins:
+            n = text.find("\n", n)
+            if n < 0:
+                break
+            continue
+        quote = "" if x == quote else quote or x if x in "'\"" else quote
+        out.append(x)
+        n, begins = n + 1, not quote and x in " \t\r\n;&|()"
+    return "".join(out)
 
 
 def split(text):
-    lexer = shlex.shlex(Lines(text), posix=True, punctuation_chars=";&|()<>\n")
-    lexer.whitespace, lexer.whitespace_split = " \t\r", True
+    lexer = shlex.shlex(text, posix=True, punctuation_chars=";&|()<>\n")
+    lexer.whitespace, lexer.whitespace_split, lexer.commenters = " \t\r", True, ""
     return list(lexer)
 
 
 def words(command):
     """All words of a command line in their order, and the signs between them, the ends of lines too. What can't be read is left out."""
-    text = no_texts(command[:20000]).replace("\\\n", " ")
+    text = no_remarks(no_texts(command)[:20000])
     try:
         return split(text)  # a quote may go over several lines
     except ValueError:
@@ -60,8 +82,11 @@ def calls(command):
     for w in [*words(command), ";"]:
         if not sign(w):
             now.append(w)
-        elif now:
-            out.append(now)
+        else:
+            while now and now[0] in SPEECH:
+                now = now[1:]
+            if now:
+                out.append(now)
             now = []
     return out
 
@@ -111,7 +136,7 @@ def reason(command, cwd, before):
     """Why the user should be asked first, or nothing. `before`: {project: files that weren't committed when the work began}."""
     if not RISKY.search(command):
         return ""
-    for words in calls(command[:20000]):
+    for words in calls(command):
         given, program, rest = bare(words)
         flags = "".join(x[1:] for x in rest if re.fullmatch(r"-[A-Za-z]+", x))
         if program == "rm" and ({"r", "R"} & set(flags) or "--recursive" in rest):
