@@ -11,7 +11,7 @@
 - Hooks for Codex and Cursor. They follow the documentation and haven't been tried there yet.
 - A check for pull requests on GitHub, and one for pre-commit.
 - `watchdawg watch` compares a branch with the point where it left `main`, so what others did there in the meantime no longer counts.
-- Rules of your own in `.watchdawg/RULES.md`: a pattern, the files it holds for, and what to do instead.
+- Rules of your own in `.watchdawg/RULES.md`: a pattern, the files it holds for, and what to do instead. If that file asks for less than before the agent worked, the old rules hold until you accept it.
 - `watchdawg watch` takes the same look by hand, for other agents and for your own checks.
 
 ## 0.1.0

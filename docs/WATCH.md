@@ -20,7 +20,7 @@ Two more things happen on the way:
 
 No edit is ever blocked, and nobody is held up twice. If the program itself fails, the work goes on without it, and
 you hear about that once.
-A step takes about a twentieth of a second, the look at the end a fifth of a second in a small project.
+A look at an edit takes about a tenth of a second, the one at the end and the row about a fifth each, in a small project.
 
 ## The row above the prompt
 
@@ -45,17 +45,28 @@ Look closely [ off ] [ on ] [ strict ]  [ Improve ] [ Copy ] [ Start fresh ] [ H
 
 | Line | ✓ | ✗ or ○ | Its button |
 |---|---|---|---|
-| **Points** | nothing is left that has to be put right | a fault is there that Watchdawg named | **Fix** asks the agent to put it right, or to say why it stays. It names the places, 30 at most. What it leaves with an answer is settled, until that line changes |
-| **Checks** | the project's own checks passed after the last change, a test among them if the project has any | ✗ one failed, and nothing that covers it has passed since. ○ none ran, the code has changed since, or the result couldn't be seen, as with `pytest \| head` | **Run checks** |
-| **Review** | a reader of `/watchdawg:review` saw every changed line | ○ 20 or more unread lines touch sign-in, money, private data, a database or the like, or there are 300 unread ones or ten files | **Review** |
-| **Behaviour** | `/watchdawg:prove` compared old and new, and they work the same | ○ you asked for a clean-up of 20 lines or more, and nobody has compared it, or it works differently | **Prove** |
+| **Points** | nothing is left that has to be put right | a fault is there that Watchdawg named | **Fix** asks the agent to put it right, or to say why it stays. It names the places, 30 at most. What it leaves with an answer is settled, until that line changes or goes |
+| **Checks** | the project's own checks passed after the last change, a test among them if the project has any | ✗ one failed, and the same command hasn't passed since. ○ none ran, the code has changed since, or nobody could see how it ended (`pytest \| head`) or on which code (`git stash && pytest && git stash pop`) | **Run checks** |
+| **Review** | a reader of `/watchdawg:review` saw every changed line | ○ 20 or more unread lines, new or taken out, touch sign-in, money, private data, a database or the like, or there are 300 unread ones or ten files | **Review** |
+| **Behaviour** | `/watchdawg:prove` compared old and new, and they work the same | ○ you asked for a clean-up of 20 lines or more, and nobody has compared it | **Prove** |
+| | | ○ it was compared, and it works differently | None: say whether that was meant |
+| **Rules** (only then) | | ○ `.watchdawg/RULES.md` asks for less than before the agent worked | **Accept** |
 
-A line with a dot needs no step now. **Leave as is** settles a line yourself, whatever it says: a fault that may stay, a check that
-failed for another reason, a difference that was meant. The row suggests the first step that is open, and you can take any other in the details.
+A line with a dot needs no step now. **Leave as is** settles a line yourself: a fault that may stay, a check that failed
+for another reason, a difference that was meant, a clean-up that needs no proof. The row suggests the first step that is
+open, and you can take any other in the details.
+
+A failed check is settled only by the same command, or by the same one without the names of files: `pytest` settles
+`pytest tests/test_a.py`, but `pytest -k pay` doesn't settle `pytest`, and `npx jest` doesn't settle `npm test`. Watchdawg doesn't
+guess what the options of all these tools mean. So now and then a line stays red that you know is fine, and **Leave as is**
+is there for that. The row shows a command without its options (`pytest …`), because one of them could be a secret.
 
 It works all of this out anew after each turn, from how the project was when the session began and how it is now. So a line
-is counted once, what was undone is gone, and a fault stays until it's put right or settled. What `git pull` or a merge brings from
-others, out of commits older than your session, isn't counted. A check that runs in the background shows no result here.
+is counted once, what was undone is gone, and a fault stays until it's put right or settled. Commits that others wrote, or
+that are older than your session, aren't counted, whether they come by `git pull`, a merge, a rebase, a cherry-pick or another branch.
+What comes as mere text is: `git stash pop`, `git checkout theirs -- file`, a merge that you squash yourself. If somebody
+committed on top of your work, Review and Prove begin before yours, and so they show their commits too.
+A check that runs in the background shows no result here.
 
 - **Look closely** changes how closely Watchdawg looks, in this session only, and at once.
 - **Copy** takes the list of the project you're looking at along, for your pull request.
@@ -153,9 +164,13 @@ Rules of the project stand in the same file, one in a line:
 ```
 
 The pattern is a [Python regular expression](https://docs.python.org/3/library/re.html), the places are written like
-in `.gitignore`, and what stands behind the colon is what the agent is told. The file is read when the work on a
-request begins, so an agent can't loosen it on the way. If one tries, you hear about it. What it loosened
-holds only once you ask for it yourself, for instance with "turn off watchdawg" or "drop that rule".
+in `.gitignore`, and what stands behind the colon is what the agent is told.
+
+The file is read when the work on a request begins. If it asks for less at the end than at the beginning, the old rules go
+on, and you hear about it. Who changed it nobody can tell from here: it may have been the agent, you, or `git pull`. Press
+**Accept** in the details of the row if you want it so. Without the row: `/watchdawg:watch accept`, or a new session. What you
+name in that command yourself (`/watchdawg:watch off`) needs no second yes. What you change between two requests holds at once,
+unless you stopped the agent before it was done.
 
 ## Codex and Cursor
 

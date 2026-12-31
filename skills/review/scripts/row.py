@@ -23,6 +23,7 @@ import watchdawg
 MOST_POINTS = 30  # that one press of Fix names
 BIG_LINES, BIG_FILES = 300, 10  # more than a person reads in passing
 WAIT = 4  # seconds for one call of git. The next prompt waits while the row is worked out, so it gives up early
+LEAVE = "Leave as is"
 SIGNS = {"good": "x", "bad": " ", "open": " ", "idle": " "}
 
 
@@ -56,12 +57,14 @@ def board(event, memory):
     cwd, memory.blind = event.get("cwd") or os.getcwd(), []
     here = data["here"] if data["here"] is not None else watch.root_of(cwd)
     home = here or watch.root_of(cwd)
+    if data["hidden"] and event["hook_event_name"] == "Row" and not (event.get("ended") and data["answering"]):  # what was read, and why something may stay, is noted all the same
+        return {"hidden": True}
+    seen = {root: project(event, memory, root, here) for root in list(data["since"])} if data["level"] != "off" else {}
+    if event.get("ended") and (data["answering"] or [""])[0] not in memory.blind:  # else nobody could look yet at what it left
+        data["answering"] = None
     if data["hidden"]:
         return {"hidden": True}
     level = data["level"] or watch.held_to(data, home, [*watch.settings(watch.Folder(home or cwd), None)[:2], False])[0]
-    seen = {root: project(event, memory, root, here) for root in list(data["since"])} if data["level"] != "off" else {}
-    if event.get("ended"):
-        data["answering"] = None
     projects = sorted((x for x in seen.values() if x), key=lambda x: (x["step"] is None, x["step"] or 0, bool(x["name"])))
     prompts = {watch.mark(watch.one(gate["prompt"])): x.pop("fix") for x in projects for gate in x["gates"] if gate["title"] == "Points" and gate.get("prompt")}
     data["fixes"] = dict([*data["fixes"].items(), *prompts.items()][-50:])
@@ -85,7 +88,7 @@ def board(event, memory):
     return {
         "level": level, "projects": projects, "text": idle,
         "caught": f"{count(named, 'thing')} pointed out to the agent, {named - still or 'none'} put right" if named else "",
-        "more": [{"button": "Review", "command": "watchdawg:review"}] * (not projects) + [{"button": "Improve", "command": "watchdawg:improve"}] if home and level != "off" else [],
+        "more": [{"button": "Review", "command": "watchdawg:review"}] * (not any(gate["title"] == "Review" for x in projects for gate in x["gates"])) + [{"button": "Improve", "command": "watchdawg:improve"}] if home and level != "off" else [],
     }
 
 
@@ -96,29 +99,23 @@ def told(data, root):
 
 def project(event, memory, root, here):
     """One project: what changed in it, and what is known about that. Nothing if nothing changed."""
-    data, since, repo = memory.data, memory.data["since"][root], None
-    if not Path(root).is_dir():  # a copy that was made for a while, and is gone
-        del data["since"][root]
-        return None
+    data, since = memory.data, memory.data["since"][root]
     try:
-        repo = watch.project(memory, root, WAIT)
-        level, rules, _ = watch.guarded(data, repo, root)
-        if (data["level"] or level) == "off":
-            return None
-        tree = repo.tree()
-        files, more = watch.changed(repo, since["tree"], tree)
-        files = {n: x for n, x in files.items() if x[0] != x[1]}
-        return worked_out(event, memory, repo, root, here, tree, files, more, rules) if files else None
-    except (subprocess.TimeoutExpired, OSError):
+        if root in data["slow"]:
+            raise OSError("git is too slow here")
+        with watch.project(memory, root, WAIT) as repo:
+            if repo.git("cat-file", "-e", since["tree"], check=False) is None:  # git has lost the beginning, so it begins anew
+                watch.begin(data, repo, root)
+                return None
+            level, rules, _ = watch.guarded(data, repo, root)
+            if (data["level"] or level) == "off":
+                return None
+            tree, (start, last) = repo.tree(), watch.begun(repo, since)
+            files, more = watch.changed(repo, start, tree)
+            files = {n: x for n, x in files.items() if x[0] != x[1]}
+            return worked_out(event, memory, repo, root, here, tree, files, more, rules, start, last) if files or root in data["held"] else None
+    except (subprocess.TimeoutExpired, OSError, SystemExit):
         memory.blind.append(root)
-    except SystemExit:
-        if repo and repo.git("cat-file", "-e", since["tree"], check=False) is None:  # git has lost the beginning, so it begins anew
-            watch.begin(data, repo, root)
-        else:
-            memory.blind.append(root)
-    finally:
-        if repo:
-            repo.release()
     return None
 
 
@@ -134,19 +131,19 @@ def place(root, p, text):
     return sha256("\0".join([watch.key(p, root, text), *names]).encode("utf-8", "replace")).hexdigest()[:16]
 
 
-def worked_out(event, memory, repo, root, here, tree, files, more, rules):
+def worked_out(event, memory, repo, root, here, tree, files, more, rules, start, last):
     data, since = memory.data, memory.data["since"][root]
-    settle(event, data, root)
     grown = {n: size(*x) for n, x in files.items()}
-    unread = nobody_read(memory, repo, root, files, grown)
+    unread_ = nobody_read(memory, repo, root, files)
     found = watch.everything(repo, files, "\n".join(data["words"]), watch.ready(rules))
     heavy = [(place(root, p, files.get(p.name, ("", ""))[1]), p) for p in found if slop.KINDS[p.kind][0]]
     stay = data["stay"].setdefault(root, [])
+    there = Counter(k for k, _ in heavy)
+    data["shown"][root] = [k for k, _ in heavy]
+    if event.get("ended") == "answer":  # what was put right is forgotten: if it comes again, it is a new one. In the middle of the work a file may only be away for a moment
+        stay[:] = (Counter(stay) & there).elements()
     if event.get("ended") == "answer" and not data["asks"] and (data["answering"] or [""])[0] == root:  # Fix was pressed. What it named and is still there, the agent has left with a reason
-        there = Counter(k for k, _ in heavy)
-        stay += (Counter(k for k in data["answering"][1] if there[k]) - Counter(stay)).elements()
-    if event.get("do") == "leave" and event.get("root") == root and event.get("gate") == "Points":
-        stay[:] = [k for k, _ in heavy]
+        stay[:] = ((Counter(stay) + Counter(data["answering"][1])) & there).elements()
     open_, left = Counter(stay), []
     for k, p in heavy:
         if open_[k]:
@@ -155,10 +152,10 @@ def worked_out(event, memory, repo, root, here, tree, files, more, rules):
             left.append((k, p))
     where = Where(root, here)
     light = [p for p in found if not slop.KINDS[p.kind][0]]
-    gates = [points([p for _, p in left], light, len(heavy) - len(left), more, where), ran(data, repo, root, files, tree, where), read(files, grown, unread, more, since, repo, where), compared(data, repo, root, files, grown, tree, where, since)]
-    gates = [x for x in gates if x]
-    head = f"+{sum(x[0] for x in grown.values())} −{sum(x[1] for x in grown.values())} in {count(len(files) + more, 'file')}" + (f", in {where.name}" if where.name else "")
-    kinds = sorted(watch.risks(files, grown))
+    gates = [points([p for _, p in left], light, len(heavy) - len(left), more, where), ran(data, repo, root, files, tree, where), read(files, unread_, more, begun_at(repo, last), where), compared(data, repo, root, files, grown, tree, where, start, last)]
+    gates = [x for x in [rules_gate(data["held"].get(root)), *(gates if files else [])] if x]
+    head = "Its rules have changed" if not files else f"+{sum(x[0] for x in grown.values())} −{sum(x[1] for x in grown.values())} in {count(len(files) + more, 'file')}" + (f", in {where.name}" if where.name else "")
+    kinds = sorted(watch.risks(files, {n: sum(x) for n, x in grown.items()}))
     touches = f"touches {' and '.join(kinds)}" if kinds else ""
     known, now = told(data, root), Counter(f"{p.name}\t{p.kind}" for p in found)
     return {
@@ -169,13 +166,9 @@ def worked_out(event, memory, repo, root, here, tree, files, more, rules):
     }
 
 
-def settle(event, data, root):
-    """The user presses "Leave as is" beside the checks or the behaviour of this project."""
-    if event.get("do") == "leave" and event.get("root") == root:
-        if event.get("gate") == "Checks":
-            data["runs"] = [x for x in data["runs"] if x["good"] or all(c["root"] != root for c in x["checks"])]
-        elif event.get("gate") == "Behaviour":
-            data["cleaned"].pop(root, None)
+def rules_gate(held):
+    """The project's rules ask for less than when the agent began. Whose wish that was nobody can tell from here, so the user is asked."""
+    return held and {"title": "Rules", "state": "open", "brief": "looser rules", "leave": "Accept", "text": f"{watch.RULES} asks for less than before the agent worked: {', '.join(held['what'])}. The old rules hold until you accept it"}
 
 
 class Where:
@@ -202,7 +195,7 @@ def points(left, light, stay, more, where):
     files = "these files" if len({p.name for p in left}) > 1 else "this file"
     # Only places and our own words, nothing out of the code: this is sent as if the user had said it
     todo = [f"- {where.file(p.name)}:{p.line}: {slop.KINDS[p.kind][2]}" for p in left[:MOST_POINTS]] + [f"- and {len(left) - MOST_POINTS} more in {files}"] * (len(left) > MOST_POINTS)
-    return {"title": "Points", "state": "bad", "brief": count(len(left), "point"), "text": ". ".join([f"{len(left)} left", *some]), "button": "Fix", "leave": True, "lines": lines(left),
+    return {"title": "Points", "state": "bad", "brief": count(len(left), "point"), "text": ". ".join([f"{len(left)} left", *some]), "button": "Fix", "leave": LEAVE, "lines": lines(left),
             "prompt": "Watchdawg still finds something in these places. Put right what is a fault, and tell me in one line why the rest may stay. Then run the project's own checks.\n" + "\n".join(todo)}
 
 
@@ -211,19 +204,21 @@ def ran(data, repo, root, files, tree, where):
     if not watch.of_code(files):
         return None
     def still(run):
-        then = run.get("trees", {}).get(root)
-        return bool(then) and (then == tree or not any(Path(n).suffix.lower() in look.CODE for n in repo.names(then, tree)) or not watch.of_code(watch.changed(repo, then, tree)[0]))
+        """Is this the code that the check saw? Two versions are known where the same line did more than the check: that from before it, and that from after it."""
+        same = {then == tree or not any(Path(n).suffix.lower() in look.CODE for n in repo.names(then, tree)) or not watch.of_code(watch.changed(repo, then, tree)[0]) for then in run["trees"].get(root, [])}
+        return same.pop() if len(same) == 1 else None
     known, tests = checks.state(data["runs"], root, still), watch.has_tests(repo)
     names = lambda some: ", ".join(f"`{look.clean(y, 80)}`" for y in checks.labels(some)[-3:])  # noqa: E731
-    failed, passed = names(known["failed"]), names(known["passed"])
-    again = ", " + " and ".join(f"`{look.clean(x.split(' -')[0], 80)}`" for x in checks.labels(known["failed"])[-3:]) + " too" if failed else ""
-    gate = {"title": "Checks", "button": "Run checks", "prompt": f"Run the project's own checks{f' in {look.clean(root, 4096)}' if where.away else ''} on the code as it is now{again}, and tell me what they say. If one fails, find the cause and put it right."}
+    passed, failed = names(known["passed"]), known["failed"][-3:]
+    again = ". Among them, with the same words as then: " + ", ".join(dict.fromkeys(f"`{look.clean(y, 80)}`" for x in failed for y in checks.labels(x))) if failed else ""
+    gate = {"title": "Checks", "button": "Run checks", "prompt": f"Run the project's own checks{f' in {look.clean(root, 4096)}' if where.away else ''} on the code as it is now, and tell me what they say{again}. If one fails, find the cause and put it right."}
     if failed:
-        return dict(gate, state="bad", brief=f"{checks.labels(known['failed'])[-1][:30]} failed", leave=True, text=f"{failed} failed, and nothing that covers it has passed since")
-    if passed and (not tests or any(x["kind"] == "test" for x in known["passed"])):
+        last = checks.labels(failed[-1])
+        return dict(gate, state="bad", brief=f"{last[0][:30]} failed" if len(last) == 1 else "a check failed", leave=LEAVE, text=f"{', '.join(look.clean(checks.named(x), 200) for x in failed)} failed, and hasn't passed since")
+    if passed and (not tests or any(x["tests"] for x in known["passed"])):
         return dict(gate, state="good", brief=f"{checks.labels(known['passed'])[-1][:30]} passed", text=f"{passed} passed after the last change")
     if known["unclear"]:
-        return dict(gate, state="open", brief="not checked", text=f"{names(known['unclear'])} ran, but its result couldn't be seen")
+        return dict(gate, state="open", brief="not checked", text=f"{names(known['unclear'])} ran, but nobody could see how it ended, or on which code")
     if known["stale"]:
         return dict(gate, state="open", brief="not checked", text=f"{names(known['stale'])} passed, but the code has changed since")
     if passed:
@@ -241,25 +236,26 @@ def books_of(repo):
     return run
 
 
-def nobody_read(memory, repo, root, files, grown):
-    """{file: how many of its changed lines no reader has seen}"""
+def nobody_read(memory, repo, root, files):
+    """{file: (how many of its changed lines no reader has seen, how many there are to read)}"""
     known, seen = memory.data["read"].setdefault(root, {}), reviewed(repo)
     out = {}
     for n, (old, now) in files.items():
         kept = (repo.git("cat-file", "blob", known[n], check=False) or "") if n in known else None
-        if n in seen and not unread(old, seen[n][1], kept, *seen[n]):
+        if n in seen and not unread(old, seen[n][1], kept, *seen[n])[0]:
             kept = seen[n][1]  # up to here all is read, and the next review begins new books
             known[n] = repo.git("hash-object", "-w", "--stdin", given=kept).strip()
-        out[n] = min(sum(grown[n]), unread(old, now, kept, *seen.get(n, ())))
+        out[n] = unread(old, now, kept, *seen.get(n, ()))
     return out
 
 
 def unread(old, now, kept, base=None, last=None, new_=(), gone_=0):
-    """The changed lines of one file that nobody has read. kept: a version up to which all is read. base, last: what the review compared,
+    """(changed lines of one file that nobody has read, all that there are to read). kept: a version up to which all is read. base, last: what the review compared,
     and new_, gone_: which new lines and how many old ones in there no reader has answered for.
-    A line counts as read only if the review showed it as changed. One that was there before its base was never shown."""
+    A line counts as read only if the review showed it as changed. One that was there before its base was never shown.
+    Lines that were read and taken out again are a change of their own that nobody has seen."""
     gone, came = apart(old, now)
-    more = 0
+    total, again = len(gone) + len(came), 0
     if kept is not None:
         gone, came = gone - apart(old, kept)[0], came & apart(kept, now)[1]
     if last is not None:
@@ -267,9 +263,9 @@ def unread(old, now, kept, base=None, last=None, new_=(), gone_=0):
         still = {j + k for i, j, n in difflib.SequenceMatcher(None, rows(last), rows(now)).get_matching_blocks() for k in range(n) if i + k in new_}
         came &= apart(last, now)[1] | (set(range(len(rows(now)))) - apart(base, now)[1]) | still
     after = last if last is not None else kept
-    if after is not None:  # what was read, and then went away again
-        more = len((apart(after, now)[0] & apart(old, after)[1]) - set(new_))
-    return len(gone) + len(came) + more + gone_
+    if after is not None:
+        again = max(0, len((apart(after, now)[0] & apart(old, after)[1]) - set(new_)) - len(came))  # a line that was only reworded is one line, and it is among the new ones
+    return min(total, len(gone) + len(came) + gone_) + again, total + again
 
 
 def reviewed(repo):
@@ -304,36 +300,30 @@ def reviewed(repo):
     return out
 
 
-def new(unread_, grown):
-    """The same as `grown`, for what nobody has read."""
-    return {n: (min(k, grown[n][0]), 0) for n, k in unread_.items()}
-
-
-def read(files, grown, unread_, more, since, repo, where):
-    total, left = sum(map(sum, grown.values())), sum(unread_.values())
+def read(files, unread_, more, from_, where):
+    left, total = (sum(x[n] for x in unread_.values()) for n in (0, 1))
     if not total:
         return {"title": "Review", "state": "idle", "brief": "", "text": "There is no changed line to read"}
     if not left and not more:
         return {"title": "Review", "state": "good", "brief": "reviewed", "text": f"All {count(total, 'changed line')} were read" if total != 1 else "The changed line was read"}
-    risky, code = watch.risks(files, new(unread_, grown)), any(Path(n).suffix.lower() in look.CODE for n in files)
-    big = sum(unread_.values()) >= BIG_LINES or sum(map(bool, unread_.values())) + more >= BIG_FILES
-    wanted, sore = risky or big and code, watch.dangerous([n for n in files if unread_[n] and Path(n).suffix.lower() not in watch.TEXTS])
+    risky, code = watch.risks(files, {n: x[0] for n, x in unread_.items()}), any(Path(n).suffix.lower() in look.CODE for n in files)
+    big = left >= BIG_LINES or sum(x[0] > 0 for x in unread_.values()) + more >= BIG_FILES
+    wanted, sore = risky or big and code, watch.dangerous([n for n in files if unread_[n][0] and Path(n).suffix.lower() not in watch.TEXTS])
     kinds = " and ".join(sorted(risky or sore))
     why = f". Unread lines touch {kinds}" if risky else "" if wanted else f". A small change, but it touches {kinds}" if sore else ". A small change, and nothing in it that looks sensitive"
     if more:
         why += f". {count(more, 'more file')} weren't counted"
-    from_ = begun_at(repo, since)
     return {"title": "Review", "state": "open" if wanted else "idle", "brief": (f"{kinds}: " if risky else "") + f"{total - left} of {total} lines read" if wanted or left < total else "",
             "text": f"{total - left} of {count(total, 'changed line')} read by a reviewer{why}", "button": "Review", "command": "watchdawg:review",
             "args": where.task(*[f"review what changed since commit {from_}" if from_ != "nothing" else "review all of this project with `scope --all .`, because it had no commit when this began"] * bool(from_))}
 
 
-def begun_at(repo, since):
-    """The commit on which the session began, if there are others since. What is already committed would be left out otherwise."""
-    return "" if since["head"] == repo.commit("HEAD") else since["head"][:10] or "nothing"
+def begun_at(repo, last):
+    """The commit on which the session's own work begins, if some of it is committed. That would be left out otherwise."""
+    return "" if last == repo.commit("HEAD") else last[:10] or "nothing"
 
 
-def compared(data, repo, root, files, grown, tree, where, since):
+def compared(data, repo, root, files, grown, tree, where, start, last):
     """Was the behaviour of the old version held against that of the new one? Asked for after a clean-up, and offered whenever old code changed."""
     code = watch.of_code(files)
     old = [n for n in code if files[n][0] is not None]
@@ -341,8 +331,9 @@ def compared(data, repo, root, files, grown, tree, where, since):
     wanted = sum(sum(grown[n]) for n in cleaned) >= 20
     if not old and not wanted:
         return None
-    asked, same, differs = cleaned if wanted else old, set(), set()
-    was, now, run = repo.ids(since["tree"], asked), repo.ids(tree, asked), books_of(repo)
+    asked, same, differs = cleaned if wanted else old, set(), {}
+    first, before = repo.ids(start, asked), [repo.ids(x, asked) for x in (start, last) if x]  # `prove` compares with a commit. What lay there uncommitted when the session began is in there as new
+    now, run = repo.ids(tree, asked), books_of(repo)
     said = []
     if run:
         with contextlib.suppress(OSError):
@@ -350,20 +341,24 @@ def compared(data, repo, root, files, grown, tree, where, since):
     for line in said:
         with contextlib.suppress(ValueError):
             told_ = json.loads(line)
-            there = told_.get("files") if isinstance(told_, dict) and told_.get("asked") == "same" else None
-            about = {n for n in asked if there.get(n) == [was.get(n, ""), now.get(n, "")]} if isinstance(there, dict) else set()
-            if about:
-                if told_.get("verdict") == "SAME":
-                    same |= about
-                    differs = set() if about >= differs else differs
-                else:
-                    differs, same = differs | about, same - about
-    from_ = begun_at(repo, since)
+            if not isinstance(told_, dict) or told_.get("asked") != "same":
+                continue
+            there = told_.get("files")
+            about = {n for n in asked if there.get(n) in [[was.get(n, ""), now.get(n, "")] for was in before]} if isinstance(there, dict) else set()
+            how = json.dumps([told_.get(x) for x in ("run", "probe", "probes", "keep")])
+            if about and told_.get("verdict") == "SAME":
+                same |= about
+                differs[how] = differs.get(how, set()) - about  # what another command saw stands
+            elif about:
+                differs[how] = about
+    differs = set().union(*differs.values())
+    from_ = begun_at(repo, last)
     gate = {"title": "Behaviour", "button": "Prove", "command": "watchdawg:prove", "args": where.task(*[f"the version from before is commit {from_}"] * (from_ not in ("", "nothing")))}
     if differs:
         gate.pop("button")
-        return dict(gate, state="open" if wanted else "idle", brief="works differently", leave=wanted, text=f"Compared with before, and something works differently{' in ' + count(len(differs), 'file') if len(asked) > 1 else ''}. Is that meant?")
+        open_ = any(first.get(n) != before[-1].get(n) for n in differs)
+        return dict(gate, state="open" if wanted else "idle", brief="works differently", leave=LEAVE if wanted else "", text=f"Compared with before, and something works differently{' in ' + count(len(differs), 'file') if len(asked) > 1 else ''}. " + ("That may also come from what wasn't committed yet when this began. " if open_ else "") + "Is that meant?")
     if same.issuperset(asked):
         return dict(gate, state="good", brief="compared", text="Compared with before, and it works the same")
     some = f"Compared with before in {len(same)} of {count(len(asked), 'file')}. In the others the command noticed no fault" if same else "Cleaned up, but not compared with how it worked before" if wanted else "Not compared with how it worked before"
-    return dict(gate, state="open" if wanted else "idle", brief="not compared" if wanted else "", leave=wanted, text=some)
+    return dict(gate, state="open" if wanted else "idle", brief="not compared" if wanted else "", leave=LEAVE if wanted else "", text=some)

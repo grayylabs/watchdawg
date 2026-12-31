@@ -307,25 +307,19 @@ def checks(test, functions, seen=()):
 
 
 def reasoned(text, code, plain, at):
-    """A remark at the end of this line gives the reason. Not one inside a string, and not one about something else that stands on the line."""
-    stop = text.find("\n", at) if "\n" in text[at:] else len(text)
-    asked = re.findall(r"\b(?:if|while)\s*\((.*?)\)\s*\{", code[code.rfind("\n", 0, at) + 1:at])
+    """A remark at the end of this line gives the reason, unless it stands behind another statement. Whether it is a good one, no program can tell. Not one inside a string."""
+    stop = text.find("\n", at)
+    stop = min(stop if stop >= 0 else len(text), at + 2000)
     for m in re.finditer(r"//.*|/\*.*?(\*/|$)", plain[at:stop]):
         said, between = text[at + m.start():at + m.end()], code[at:at + m.start()]
-        if not same_statement("}" * (code[at - 1] == "}") + between):
+        while between != (shorter := re.sub(r"\([^()]*\)|\[[^\[\]]*\]|\{[^{}]*\}", "", between)):  # what stands in brackets belongs to the statement
+            between = shorter
+        if re.search(r";\s*[^\s;)\]}]", between) or code[at - 1] == "}" and re.match(r"\s*(?!finally\b)\w", between):
             return False
-        words, others = {x for x in parts(said) if len(x) > 2}, {x for x in parts(between + " " + " ".join(asked)) if len(x) > 2} - {"null", "undefined", "catch", "data"}
-        if explained(said, [], 0) and not words & others and not (re.match(r"\W*end\b", said, re.I) and len(said.split()) < 8 and "," not in said):
+        foreign = len(re.findall(r"[^\W\d_a-zA-Z]", said)) >= 4  # other languages, some of which have no spaces between their words
+        if foreign or explained(said.replace("--", " "), [], 0) and not re.fullmatch(r"\W*end\b(?!\W+users?\b)(\W+\w+){0,4}\W*", said, re.I):
             return True
     return False
-
-
-def same_statement(between):
-    """Does what stands between a dropped error and a remark still belong to it? What comes after a semicolon, a comma or the colon of a condition doesn't."""
-    while between != (shorter := re.sub(r"\([^()]*\)|\[[^\[\]]*\]|\{[^{}]*\}", "", between)):
-        between = shorter
-    between = re.sub(r"\bfinally\b", "", between)
-    return not re.search(r";\s*[^\s;)\]}]|,\s*(?![^,]*\.catch\b)[^\s,;)\]}]|(?<!\?):(?!\s*(null|undefined|false|true|''|\"\")?\s*[;,)\]}]*\s*$)|}\s*[\w(]", between)
 
 
 def braces(name, text, came, test, say):

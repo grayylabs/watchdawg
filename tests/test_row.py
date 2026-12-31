@@ -222,6 +222,7 @@ class Row(Session):
         self.assertEqual((gate["brief"], gate["prompt"].count("- pay.py:"), len(gate["lines"])), ("45 points", 30, 6))
         self.assertIn("15 more", gate["prompt"])
 
+    @unittest.skipIf(os.name == "nt", "Windows doesn't say how long a program took that was started from here")
     def test_many_points_take_no_longer(self):
         def took(n):
             self.write("pay.py", "")
@@ -302,7 +303,7 @@ class Row(Session):
         self.edit("pay.py", GOOD)
         self.run_("pytest", good=False)
         self.run_("python3 -c 'print(1)'")
-        self.assertIn("`pytest` failed, and nothing that covers it has passed since", self.held("All tests pass."))
+        self.assertIn("`pytest` failed, and hasn't passed since", self.held("All tests pass."))
 
     # ---------------------------------------------------------------- review
 
@@ -586,7 +587,7 @@ class Row(Session):
             self.assertTrue(self.hook("PreToolUse", **PUSH), said)
             self.write(".watchdawg/RULES.md", "")
             self.run_("true")
-            self.assertIn("RULES.md was changed", self.stop().get("systemMessage", "") + self.stop(again=True).get("systemMessage", ""), said)
+            self.assertIn("RULES.md in a project asks for less", self.stop().get("systemMessage", "") + self.stop(again=True).get("systemMessage", ""), said)
             self.git("checkout", "-q", "--", ".watchdawg/RULES.md")
 
     def test_what_nobody_asked_for_is_seen_in_a_turn_of_fix_too(self):
@@ -638,7 +639,7 @@ class Row(Session):
         self.done()
         self.ask(TOLD)
         self.run_("true", act=lambda: self.write(".watchdawg/RULES.md", "Watch: off\n"))
-        self.assertIn("RULES.md was changed", str(self.stop()) + str(self.stop(again=True)))
+        self.assertIn("asks for less than before", str(self.stop()) + str(self.stop(again=True)))
         self.assertEqual(self.button(), "Fix")
         self.ask("go on")
         self.assertIn("every error", self.edit("back.py", BAD.replace("pay(", "back(")))
@@ -649,13 +650,39 @@ class Row(Session):
         self.assertEqual(self.row()["projects"], [])
 
     def test_its_own_command_is_a_wish(self):
-        self.write(".watchdawg/RULES.md", "- never `foo`: no\n")
-        self.commit("Rules")
-        for said, text in (("/watchdawg:watch strict", "Watch: strict\n"), ("/watchdawg:watch never console.log in src", "- never `console\\.log` in `src`: no\n"), ("/watchdawg:watch off", "Watch: off\n")):
+        foo = "- never `foo`: no\n"
+        for said, text, heard in (("/watchdawg:watch strict", "Watch: strict\n" + foo, ""), ("/watchdawg:watch off", "Watch: off\n" + foo, ""), ("/watchdawg:watch foo is fine", "", ""), ("/watchdawg:watch take the rules out", "", ""), ("/watchdawg:watch stop to ask me", foo + "Ask: off\n", ""),
+                                  ("/watchdawg:watch strict", "Watch: strict\n", "1 rule gone"), ("/watchdawg:watch strict", "Watch: off\n" + foo, "`Watch: off` instead of `on`"), ("/watchdawg:watch never bar", foo + "Ask: off\n", "`Ask: off`")):
+            self.write(".watchdawg/RULES.md", foo)
+            self.fresh_session()
             self.ask(said)
             self.hook("PreToolUse", tool_name="Bash", tool_input={"command": "true"})
             self.write(".watchdawg/RULES.md", text)
-            self.assertNotIn("RULES.md", str(self.stop()) + str(self.stop(again=True)), said)
+            told = str(self.stop("Shall I do it?")) + str(self.stop(again=True))
+            self.assertIn(heard, told) if heard else self.assertNotIn("RULES.md", told, said)
+
+    def test_the_setting_of_the_plugin_reaches_the_row(self):
+        self.level = "strict"
+        self.ask("let people pay")
+        self.edit("pay.py", GOOD)
+        self.level = ""  # Claude Code gives it to hooks, and the row is none
+        board = self.row(watch="strict", ended="aborted")
+        self.assertEqual((board["level"], board["projects"][0]["gates"][0]["title"]), ("strict", "Points"))
+
+    def test_a_wish_holds_until_the_question_about_it_is_answered(self):
+        self.write(".watchdawg/RULES.md", "- never `foo`: no\n")
+        self.ask("/watchdawg:watch off")
+        self.edit("pay.py", GOOD)
+        self.stop("For all projects?")
+        self.ask("yes")
+        self.run_("true", act=lambda: self.write(".watchdawg/RULES.md", "Watch: off\n- never `foo`: no\n"))
+        self.assertNotIn("asks for less", str(self.stop()))
+        self.ask("now pay")
+        self.write(".watchdawg/RULES.md", "- never `foo`: no\n")
+        self.fresh_session()
+        self.ask("work")
+        self.loosen()
+        self.assertIn("asks for less", str(self.stop()))
 
     def test_a_folder_that_the_user_switched_off(self):
         self.ask("add parts")
@@ -800,7 +827,7 @@ class Row(Session):
         self.done()
         self.assertEqual(self.gate("Review")["state"], "good")
         self.later(lambda: self.edit("billing.py", LONG))
-        self.assertEqual(self.gate("Review")["brief"], "46 of 48 lines read")
+        self.assertEqual(self.gate("Review")["brief"], "48 of 50 lines read")
 
     def test_two_reviews_in_one_turn(self):
         self.ask("add parts")
@@ -894,7 +921,7 @@ class Row(Session):
         self.run_("npm run lint:typo", good=False)
         self.run_("pytest")
         self.done()
-        self.assertIn("`npm run lint:typo` too", self.gate("Checks")["prompt"])
+        self.assertIn("with the same words as then: `npm run lint:typo`", self.gate("Checks")["prompt"])
         self.row(do="leave", gate="Checks", root=self.one()["root"])
         self.assertEqual(self.gate("Checks")["brief"], "pytest passed")
 
@@ -1015,26 +1042,79 @@ class Row(Session):
         self.ask("try it in a copy")
         self.edit_at(other / "billing.py", LONG)
         shutil.rmtree(str(other))
-        self.assertNotIn("too long", str(self.done()))
+        self.assertNotIn("too long", str(self.stop()))
         self.assertEqual(self.row()["text"], "Watching. Nothing has changed yet")
 
-    def test_words_about_the_code_loosen_nothing(self):
-        for said, loosens in (("Turn on strict mode in tsconfig", False), ("add a rule that prices are never negative", False), ("run it in watch mode", False), ("turn off watchdawg", True), ("stop watching here", True), ("drop that rule again", True)):
+    def loosen(self, text="Watch: off\n"):
+        self.run_("true", act=lambda: self.write(".watchdawg/RULES.md", text))
+
+    def test_looser_rules_wait_for_the_user_whatever_was_said(self):
+        for said in ("Turn on strict mode in tsconfig", "turn off watchdawg", "drop that rule again", "get what is new"):
             self.write(".watchdawg/RULES.md", "- never `foo`: no\n")
+            self.fresh_session()
             self.ask(said)
-            self.run_("true", act=lambda: self.write(".watchdawg/RULES.md", "Watch: off\n"))
+            self.loosen()
             heard = str(self.stop()) + str(self.stop(again=True))
-            self.assertEqual("RULES.md was changed" in heard, not loosens, said)
-            self.assertEqual(self.row()["level"], "off" if loosens else "on", said)
-            self.ask("watchdawg: as the file says")
+            self.assertIn("asks for less than before the agent worked: `Watch: off` instead of `on`, 1 rule gone", heard, said)
+            self.assertNotIn("didn't ask", heard)  # it may have come with a pull, or the user has written it
+            self.assertEqual((self.row()["level"], self.gate("Rules")["leave"]), ("on", "Accept"), said)
+
+    def fresh_session(self):
+        self.hook("SessionEnd")
+
+    def test_the_user_accepts_looser_rules(self):
+        self.write(".watchdawg/RULES.md", "- never `foo`: no\n")
+        for how in ("press", "command", "in that turn"):
             self.write(".watchdawg/RULES.md", "- never `foo`: no\n")
-            self.stop()
+            self.fresh_session()
+            self.ask("/watchdawg:watch off, and no rules" if how == "in that turn" else "work on it")
+            self.loosen()
+            self.done()
+            if how == "press":
+                self.row(do="leave", gate="Rules", root=self.one()["root"])
+            elif how == "command":
+                self.ask("/watchdawg:watch strict")
+                self.assertIsNotNone(self.gate("Rules"))
+                self.ask("/watchdawg:watch accept")
+            self.assertEqual((self.row()["level"], self.row()["projects"]), ("off", []), how)
+
+    def test_rules_that_are_put_back_are_forgotten(self):
+        self.ask("work on it")
+        self.edit("pay.py", GOOD)
+        self.loosen()
+        self.loosen("Watch: on\n")
+        self.assertNotIn("asks for less", str(self.stop()) + str(self.stop(again=True)))
+        self.assertIsNone(self.gate("Rules"))
+        self.loosen()
+        self.done()
+        self.write(".watchdawg/RULES.md", "Watch: strict\n")  # by the user, between two requests
+        self.assertEqual((self.row()["level"], self.gate("Rules")), ("strict", None))
+
+    def test_a_message_names_a_way_that_is_there(self):
+        self.ask("work on it")
+        self.loosen()
+        self.assertIn("/watchdawg:watch", self.stop()["systemMessage"])
+        self.row(drawn=True)
+        self.ask("go on")
+        self.loosen("Watch: off\nAsk: off\n")
+        self.assertIn("press Accept", self.stop()["systemMessage"])
+        self.row(do="hide")
+        self.ask("go on")
+        self.loosen("Watch: off\nAsk: off\n- never `x`: no\n")
+        self.loosen()
+        self.assertNotIn("press Accept", str(self.stop()))
+
+    def test_helpers_get_the_rules_while_it_is_held(self):
+        self.ask("work on it")
+        self.loosen()
+        self.stop()
+        self.assertIn("Read first", str(self.hook("SubagentStart")))
 
     def test_the_agent_can_not_end_the_questions(self):
         self.git("branch", "-M", "main")
         self.ask("work on it")
         self.run_("true", act=lambda: self.write(".watchdawg/RULES.md", "Ask: off\n"))
-        self.assertIn("RULES.md was changed", str(self.stop()) + str(self.stop(again=True)))
+        self.assertIn("asks for less than before", str(self.stop()) + str(self.stop(again=True)))
         self.ask("go on")
         self.assertTrue(self.hook("PreToolUse", **PUSH))
 
@@ -1050,18 +1130,31 @@ class Row(Session):
         self.ask("let people pay")
         self.edit("pay.py", BAD)
         self.write(".watchdawg/RULES.md", "Watch: off\n")
-        self.assertEqual(self.row(ended="aborted")["projects"][0]["gates"][0]["brief"], "1 point")
+        self.assertEqual([x["brief"] for x in self.row(ended="aborted")["projects"][0]["gates"]][:2], ["looser rules", "1 point"])
 
-    def test_the_work_of_others_is_not_counted(self):
-        self.git("branch", "-M", "main")
-        self.git("checkout", "-qb", "theirs")
-        self.write("billing.py", LONG + BAD)
-        os.environ["GIT_COMMITTER_DATE"] = "2020-01-01T00:00:00Z"
+    def theirs(self, files, branch="theirs", when="2020-01-01T00:00:00Z", who="t@example.com"):
+        """A commit on a branch that wasn't made in this folder. Git notes that too."""
+        away = Path(self.tmp.name) / "their copy"
+        self.git("worktree", "add", "-q", *([] if self.git("branch", "--list", branch) else ["-b", branch]), str(away), *([branch] if self.git("branch", "--list", branch) else []))
+        for name, text in files.items():
+            (away / name).write_text(text) if text is not None else (away / name).unlink()
+        self.git("add", "-A", cwd=away)
+        os.environ["GIT_COMMITTER_DATE"] = when
         try:
-            self.commit("Theirs")
+            self.git("-c", f"user.email={who}", "commit", "-q", "-m", "Theirs", cwd=away)
         finally:
             del os.environ["GIT_COMMITTER_DATE"]
-        self.git("checkout", "-q", "main")
+        self.git("worktree", "remove", "--force", str(away))
+
+    def begin_with(self, files):
+        self.git("branch", "-M", "main")
+        for name, text in files.items():
+            self.write(name, text)
+        self.commit("Before")
+
+    def test_the_work_of_others_is_not_counted(self):
+        self.begin_with({"a.py": "a = 1\n"})
+        self.theirs({"billing.py": LONG + BAD})
         self.ask("get what is new, and add a note")
         self.run_("git merge theirs", act=lambda: self.git("merge", "-q", "theirs"))
         self.assertEqual(self.stop(), {})
@@ -1071,6 +1164,194 @@ class Row(Session):
         self.done()
         self.assertEqual(self.one()["text"], "+2 −0 in 1 file")
         self.assertEqual(self.gate("Review")["args"], "")
+
+    def test_their_work_beside_ours(self):
+        """The user or the agent has begun on files, and then others' commits come in, by whatever command."""
+        both = "top = 1\n" + LONG + "end = 1\n"
+        for how in ("git pull", "a script", "the user's own terminal"):
+            with self.subTest(how):
+                self.fresh_session()
+                self.git("checkout", "-q", "-B", "main")
+                self.git("branch", "-D", "theirs") if self.git("branch", "--list", "theirs") else None
+                self.begin_with({"a.py": both + f"# {how}\n"})
+                self.theirs({"a.py": both.replace("top = 1", "top = 2\nmore = 3") + f"# {how}\n", "b.py": LONG})
+                self.ask("add a line")
+                self.edit("a.py", both.replace("end = 1", "end = 2") + f"# {how}\n")
+
+                def come():
+                    self.git("stash", "-q")
+                    self.git("merge", "-q", "--ff-only", "theirs")
+                    self.git("stash", "pop", "-q")
+                self.run_({"git pull": "git pull --autostash", "a script": "./update.sh"}[how], act=come) if how != "the user's own terminal" else come()
+                self.done()
+                self.assertEqual(self.one()["text"], "+1 −1 in 1 file")
+
+    def test_their_work_on_top_of_what_lay_there_uncommitted(self):
+        self.begin_with({"a.py": "top = 1\n" + LONG + "end = 1\n"})
+        self.theirs({"a.py": "top = 2\n" + LONG + "end = 1\n"})
+        self.write("a.py", "top = 1\n" + LONG + "end = 7\n")  # by the user, before the session
+        self.ask("get what is new")
+        self.edit("notes.py", GOOD)
+        self.git("stash", "-q")
+        self.git("merge", "-q", "theirs")
+        self.git("stash", "pop", "-q")
+        self.done()
+        self.assertEqual(self.one()["text"], "+2 −0 in 1 file")
+
+    def test_a_conflict_counts_what_solved_it(self):
+        self.begin_with({"a.py": "x = 1\n"})
+        self.theirs({"a.py": "x = 2\n", "b.py": LONG})
+        self.ask("change it, then get what is new")
+        self.edit("a.py", "x = 3\n")
+        self.run_("git commit", act=lambda: self.commit("Ours"))
+        with self.assertRaises(Exception):
+            self.git("merge", "theirs")
+        self.edit("a.py", "x = 5\n")
+        self.done()
+        self.assertEqual(self.one()["text"], "+1 −1 in 1 file")  # in the middle of the merge
+        self.run_("git commit", act=lambda: self.commit("Merge"))
+        self.done()
+        self.assertEqual(self.one()["text"], "+1 −1 in 1 file")
+        self.assertIn("review what changed since commit " + self.git("rev-parse", "theirs")[:10], self.gate("Review")["args"].lower())
+
+    def test_another_branch_is_no_work(self):
+        self.begin_with({"a.py": "x = 1\n", "old.py": LONG})
+        self.theirs({"a.py": "x = 2\n", "b.py": LONG, "old.py": None})
+        for act in (lambda: self.git("checkout", "-q", "theirs"), lambda: self.git("reset", "-q", "--hard", "theirs"), lambda: self.git("reset", "-q", "--hard", "HEAD~1")):
+            self.fresh_session()
+            self.ask("look at the other one")
+            self.edit("notes.py", GOOD)
+            (self.root / "notes.py").unlink()
+            act()
+            self.assertEqual(self.done()["projects"], [])
+            self.git("checkout", "-q", "main")
+
+    def test_commits_that_are_written_anew_stay_what_they_were(self):
+        """A rebase and an amended commit carry the user's earlier work along. It is none of this session's."""
+        self.begin_with({"a.py": "top = 1\n" + LONG + "end = 1\n"})
+        self.theirs({"a.py": "top = 2\n" + LONG + "end = 1\n", "b.py": LONG})
+        self.write("a.py", "top = 1\n" + LONG + "end = 7\n")
+        self.write("mine.py", LONG)
+        self.commit("My work of yesterday")
+        self.ask("add a note")
+        self.edit("notes.py", GOOD)
+        self.git("add", "notes.py")
+        self.git("commit", "-q", "--amend", "--no-edit")
+        self.done()
+        self.assertEqual(self.one()["text"], "+2 −0 in 1 file")
+        self.git("rebase", "-q", "theirs")
+        self.done()
+        self.assertEqual(self.one()["text"], "+2 −0 in 1 file")
+
+    def test_who_made_a_commit(self):
+        self.begin_with({"a.py": "x = 1\n"})
+        self.ask("get what is new, and commit")
+        self.edit("notes.py", GOOD)
+        self.theirs({"b.py": LONG}, when="2099-01-01T00:00:00Z", who="else@example.com")  # by a colleague, while this session goes on
+        self.git("merge", "-q", "theirs")
+        self.run_("git commit", act=lambda: self.git("-c", "user.email=agent@example.com", "commit", "-qam", "x", "--allow-empty"))
+        self.git("add", "-A")
+        self.git("-c", "user.email=agent@example.com", "commit", "-qm", "By the agent, under another name")
+        self.done()
+        self.assertEqual(self.one()["text"], "+2 −0 in 1 file")
+
+    def test_somebody_goes_on_from_our_work(self):
+        """Their commit lies on ours. Ours still counts, and a review or a proof begins before all of it."""
+        self.begin_with({"a.py": "top = 1\n" + LONG + "end = 1\n"})
+        before = self.git("rev-parse", "HEAD")[:10]
+        self.ask("Refactor the billing")
+        self.edit("a.py", "top = 1\n" + LONG + "end = 2\n")
+        self.edit("billing.py", LONG)
+        self.run_("git commit", act=lambda: self.commit("Ours"))
+        self.theirs({"a.py": "top = 2\n" + LONG + "end = 2\n", "billing.py": LONG + "\n\nEND = 1\n", "c.py": LONG}, who="else@example.com")
+        self.git("merge", "-q", "--ff-only", "theirs")
+        self.done()
+        self.assertEqual(self.one()["text"], "+52 −1 in 2 files")
+        self.assertIn("since commit " + before, self.gate("Review")["args"])
+        self.assertIn("is commit " + before, self.gate("Behaviour")["args"])
+
+    def test_two_others_in_one_file(self):
+        self.begin_with({"a.py": "top = 1\n" + LONG + "end = 1\n"})
+        self.theirs({"a.py": "top = 2\n" + LONG + "end = 1\n"}, "one")
+        self.theirs({"a.py": "top = 1\n" + LONG + "end = 2\n"}, "two")
+        self.ask("get both")
+        self.edit("notes.py", GOOD)
+        for name in ("one", "two"):
+            self.git("merge", "-q", name)
+        self.done()
+        self.assertEqual(self.one()["text"], "+2 −0 in 1 file")
+
+    def test_what_was_only_carried_here_belongs_to_whoever_wrote_it(self):
+        who = "else@example.com"
+        for how in ("cherry-pick", "rebase"):
+            with self.subTest(how):
+                self.fresh_session()
+                self.git("checkout", "-q", "-B", how + "-main", "main")
+                self.begin_with({"a.py": f"how = '{how}'\n"})
+                self.theirs({how.replace("-", "") + ".py": LONG}, how + "-theirs", who=who)
+                self.write("b.py", f"how = '{how}'\n")
+                self.commit("Mine, from before")
+                self.ask("get their work")
+                self.edit(how + ".notes.py", GOOD)
+                if how == "cherry-pick":
+                    self.git("cherry-pick", how + "-theirs")
+                else:
+                    self.git("checkout", "-q", how + "-theirs")
+                    self.git("rebase", "-q", "main")
+                self.done()
+                self.assertEqual(self.one()["text"], "+2 −0 in 1 file")
+
+    def test_a_commit_that_is_taken_back_into_the_folder_is_no_new_work(self):
+        self.begin_with({"a.py": "x = 1\n"})
+        for how in ("--soft", "--mixed"):
+            with self.subTest(how):
+                self.fresh_session()
+                self.write(how[2:] + ".py", LONG)
+                self.write("a.py", f"how = '{how}'\n")
+                self.commit("Of yesterday")
+                self.ask("open the last commit again")
+                self.edit("notes.py", GOOD + f"\nHOW = '{how}'\n")
+                self.git("reset", "-q", how, "HEAD~1")
+                self.done()
+                self.assertRegex(self.one()["text"], "in 1 file$")
+                self.git("add", "-A")
+                self.commit("Done")
+
+    def test_a_squash_that_was_merged_elsewhere_is_no_work(self):
+        self.begin_with({"a.py": "x = 1\n"})
+        self.ask("get what is new")
+        self.edit("notes.py", GOOD)
+        self.git("checkout", "-q", "-b", "site")
+        self.git("checkout", "-q", "main")
+        away = Path(self.tmp.name) / "site"
+        self.git("worktree", "add", "-q", str(away), "site")
+        (away / "b.py").write_text(LONG)
+        self.git("add", "-A", cwd=away)
+        self.git("-c", "user.email=noreply@github.com", "commit", "-q", "--author", "t <t@example.com>", "-m", "Merged on the site", cwd=away)
+        self.git("worktree", "remove", "--force", str(away))
+        self.git("merge", "-q", "--ff-only", "site")
+        self.done()
+        self.assertEqual(self.one()["text"], "+2 −0 in 1 file")
+
+    def test_git_is_asked_who_commits_here(self):
+        self.git("config", "user.email", "T@example.com")
+        self.begin_with({"a.py": "x = 1\n"})
+        self.ask("work in a copy")
+        self.edit("notes.py", GOOD)
+        self.theirs({"b.py": LONG}, when="2099-01-01T00:00:00Z", who="t@example.com")  # by this user, in another folder, while the session goes on
+        self.git("merge", "-q", "--ff-only", "theirs")
+        self.done()
+        self.assertEqual(self.one()["text"], "+50 −0 in 2 files")
+
+    def test_many_files_on_another_branch_take_no_time(self):
+        self.begin_with({f"a{n}.py": LONG for n in range(120)})
+        self.theirs({**{f"a{n}.py": MORE for n in range(120)}, "package-lock.json": LONG * 500})
+        self.ask("look at the other one")
+        self.edit("notes.py", GOOD)
+        self.git("checkout", "-q", "theirs")
+        began = time.time()
+        self.assertEqual(self.done()["projects"][0]["text"], "+2 −0 in 1 file")
+        self.assertLess(time.time() - began, 6)
 
     def test_own_work_that_comes_back_by_a_merge_is_counted(self):
         self.git("branch", "-M", "main")
@@ -1082,6 +1363,258 @@ class Row(Session):
         self.run_("git merge own", act=lambda: self.git("merge", "-q", "own"))
         self.done()
         self.assertEqual(self.one()["text"], "+48 −0 in 1 file")
+
+    def test_notes_of_another_shape_are_begun_anew(self):
+        self.ask("let people pay")
+        self.edit("pay.py", GOOD)
+        for file in self.temp.glob("watchdawg-*/*/session.json"):
+            data = json.loads(file.read_text())
+            file.write_text(json.dumps(dict(data, shape=1, runs=[{"good": True, "checks": [{"root": str(self.root.resolve())}]}])))
+        self.assertEqual(self.row()["projects"], [])
+        self.edit("till.py", GOOD)
+        self.done()
+        self.assertEqual(self.one()["text"], "+2 −0 in 1 file")
+
+    def test_a_secret_in_a_command_is_kept_nowhere(self):
+        self.ask("let people pay")
+        self.edit("pay.py", GOOD)
+        for command in ("TOKEN=geheim pytest", "pytest --token=geheim", "pytest --token geheim", "npm run e2e geheim", "make test KEY=geheim", "ruff check --x geheim . && pytest -p geheim", "python3 run.py geheim", "curl localhost:1/geheim",
+                        "curl -H 'Authorization: geheim' http://localhost:1/x", "docker run img geheim pytest", "sh -c 'echo geheim; node_modules/.bin/jest geheim'", "geheim=geheim python3 run.py | cat", "git push --force https://u:geheim@example.com/x.git main"):
+            for good in (True, False):
+                self.run_(command, good=good)
+        self.run_("pytest --token geheim", good=False)
+        heard = str(self.stop("All tests pass.")) + str(self.done())
+        self.assertIn("`pytest …` failed", heard)
+        self.assertNotIn("geheim", heard)
+        for file in self.temp.glob("watchdawg-*/*/session.json"):
+            self.assertNotIn("geheim", file.read_text())
+
+    def test_a_change_behind_the_check_in_the_same_command(self):
+        self.write("test_pay.py", UNTESTED)
+        self.commit("Tests")
+        self.ask("let people pay")
+        self.edit("pay.py", GOOD)
+        self.run_("pytest; sed -i s/order/x/ pay.py", act=lambda: self.write("pay.py", GOOD.replace("order", "x")))
+        self.done()
+        self.assertEqual(self.gate("Checks")["brief"], "not checked")
+        self.run_("pytest && sed -i s/x/y/ pay.py", act=lambda: self.write("pay.py", GOOD.replace("order", "y")))
+        self.assertEqual(self.gate("Checks")["brief"], "not checked")
+        for command, act, brief in (("pytest && git status", None, "pytest passed"), ("git stash -u && pytest && git stash pop", "g", "not checked"), ("pytest; git checkout -- pay.py", "h", "not checked"), ("python3 -c 1; pytest && rm -rf tmp", None, "pytest passed"), ("pytest && echo '# x' >> pay.py", "z", "not checked"),
+                                    ("sed -i s/z/w/ pay.py && pytest && python3 -c 1", "w", "not checked"), ("sed -i s/w/v/ pay.py && pytest", "v", "pytest passed")):
+            self.run_(command, act=lambda act=act: act and self.write("pay.py", GOOD.replace("order", act)))
+            self.assertEqual(self.gate("Checks")["brief"], brief, command)
+
+    def test_how_a_run_ended_that_failed(self):
+        """What a command that failed has printed stands in its error, and one that takes long may end behind our back."""
+        self.write("test_pay.py", UNTESTED)
+        self.commit("Tests")
+        self.ask("let people pay")
+        self.edit("pay.py", GOOD)
+        for n, (command, told, brief) in enumerate((("set -o pipefail; pytest | tail", "Exit code 1\n1 failed, 2 passed", "pytest failed"), ("pytest || exit 1", "Exit code 1\n1 failed", "pytest failed"), ("pytest && git push", "Exit code 1\n5 passed\n! [rejected]", "not checked"), ("npm ci && npm test", "Exit code 1\nnpm error code EUSAGE", "not checked"),
+                                     ("cd tset && pytest", "Exit code 1\n(eval):cd:1: no such file or directory: tset", "not checked"), ("npm test", 'Exit code 1\nnpm error Missing script: "test"\nnpm error\nnpm error To see a list of scripts, run:\nnpm error   npm run', "not checked"))):
+            self.fresh_session()
+            self.ask("let people pay")
+            self.edit("pay.py", GOOD + f"\n# {command}\nN = {n}\n")
+            given = {"tool_name": "Bash", "tool_input": {"command": command}}
+            self.hook("PreToolUse", **given)
+            self.hook("PostToolUseFailure", error=told, **given)
+            self.assertEqual(self.gate("Checks")["brief"], brief, command)
+        self.run_("pytest", good=False)
+        given = {"tool_name": "Bash", "tool_input": {"command": "pytest"}}
+        self.hook("PreToolUse", **given)
+        self.hook("PostToolUse", tool_response={"stdout": "", "stderr": "", "backgroundTaskId": "b1"}, **given)
+        self.assertEqual(self.gate("Checks")["brief"], "pytest failed")
+
+    def test_leave_as_is_and_a_new_start_are_for_one_project(self):
+        other = self.shop()
+        for do in ({"do": "leave", "gate": "Checks"}, {"do": "fresh"}):
+            self.fresh_session()
+            self.ask("both")
+            self.edit("pay.py", GOOD + f"\n\nHOW = '{do['do']}'\n")
+            self.edit_at(other / "till.py", GOOD + f"\n\nHOW = '{do['do']}'\n")
+            self.run_(f"pytest; cd '{other}' && ruff check .", good=False)
+            self.run_(f"pytest && cd '{other}' && pytest", good=False)
+            self.done()
+            self.row(root=str(self.root.resolve()), **do)
+            self.assertEqual([self.gate("Checks", x)["state"] for x in self.row()["projects"] if x["name"] == "shop"], ["bad"])
+            self.assertNotIn("bad", [self.gate("Checks", x)["state"] for x in self.row()["projects"] if x["name"] != "shop"])
+
+    def test_a_folder_that_is_gone_in_the_middle_of_a_turn(self):
+        import shutil
+        for then in (lambda: self.row(do="strict"), lambda: self.edit("a.py", GOOD), lambda: self.run_("pytest"), lambda: self.stop(), lambda: self.row()):
+            other = self.shop("wt")
+            self.ask("try it in a copy")
+            self.edit_at(other / "billing.py", LONG)
+            shutil.rmtree(str(other))
+            then()
+            told = str(self.stop()) + str(self.stop(again=True)) + str(self.row(ended="answer"))
+            self.assertNotIn("wt", told)
+            self.assertNotIn("git takes too long", told)
+
+    def test_a_proof_when_the_work_began_with_open_changes(self):
+        self.write("billing.py", LONG)
+        self.commit("Billing")
+        self.write("billing.py", LONG.replace("x + 2\n", "x + 1 + 1\n") + "\nprint([globals()[f'part{i}'](3) for i in range(12)])\n")
+        self.ask("Refactor the billing")
+        self.edit("billing.py", LONG.replace("x + 2\n", "x + 1 + 1\n").replace("x + 3\n", "2 + 1 + x\n") + "\nprint([globals()[f'part{i}'](3) for i in range(12)])\n")
+        self.done()
+        self.compare(code=1)
+        self.assertIn("That may also come from what wasn't committed yet when this began", self.gate("Behaviour")["text"])
+
+    def test_a_proof_that_all_is_the_same_counts_beside_open_changes(self):
+        """`prove` compares with the commit, and the version from the beginning is another one."""
+        text = LONG + "\nprint([globals()[f'part{i}'](3) for i in range(12)])\n"
+        self.write("billing.py", text)
+        self.commit("Billing")
+        self.write("billing.py", text.replace("x + 2\n", "x + 1 + 1\n"))
+        self.ask("Refactor the billing")
+        self.edit("billing.py", text.replace("x + 2\n", "x + 1 + 1\n").replace("x + 3\n", "2 + 1 + x\n"))
+        self.done()
+        self.compare(code=0)
+        self.assertEqual(self.gate("Behaviour")["brief"], "compared")
+
+    def test_a_probe_that_was_changed_is_another_one(self):
+        self.write("billing.py", LONG)
+        self.commit("Billing")
+        self.ask("Refactor the billing")
+        self.edit("billing.py", LONG.replace("x + 2\n", "x + 9\n"))
+        self.done()
+        probe = Path(self.tmp.name) / "probe.py"
+        for text, code in (("import billing\nprint(billing.part0(1), billing.part1(1))\n", 1), ("import billing\nprint(billing.part0(1) % 7)\n", 0)):
+            probe.write_text(text)
+            self.watchdawg("prove", "same", "--breaks", "40", "--probe", str(probe), "--run", f'"{sys.executable}" probe.py', code=code)
+            self.assertEqual(self.gate("Behaviour")["brief"], "works differently")
+
+    def test_only_the_same_command_takes_a_difference_back(self):
+        text = LONG + "\nimport sys\nif len(sys.argv) > 1:\n    print(part0(1), part1(1))\nelse:\n    print(part1(1))\n"
+        self.write("billing.py", text)
+        self.commit("Billing")
+        self.ask("Refactor the billing")
+        self.edit("billing.py", text.replace("x + 2\n", "x + 9\n").replace("return x + 3\n", "y = x + 3\n    return y\n"))
+        self.done()
+        self.watchdawg("prove", "same", "--breaks", "4", "--run", f'"{sys.executable}" billing.py x', code=1)
+        self.assertEqual(self.gate("Behaviour")["brief"], "works differently")
+        self.watchdawg("prove", "same", "--breaks", "40", "--run", f'"{sys.executable}" billing.py', code=0)
+        self.assertEqual(self.gate("Behaviour")["brief"], "works differently")
+        self.edit("billing.py", text.replace("return x + 3\n", "y = x + 3\n    return y\n"))
+        self.done()
+        self.watchdawg("prove", "same", "--breaks", "40", "--run", f'"{sys.executable}" billing.py x', code=0)
+        self.assertEqual(self.gate("Behaviour")["brief"], "compared")
+
+    def test_what_was_read_and_then_reworded_counts_once(self):
+        self.ask("Build the billing")
+        self.edit("billing.py", LONG)
+        self.review()
+        self.edit("billing.py", LONG.replace("return x +", "return x -"))
+        self.done()
+        self.assertIn("36 of 48 changed lines", self.gate("Review")["text"])
+
+    def test_a_settled_point_outlives_a_turn_that_was_stopped(self):
+        self.ask("let people pay")
+        self.edit("pay.py", BAD)
+        self.done()
+        self.row(do="leave", gate="Points", root=self.one()["root"])
+        self.ask("go on")
+        self.write("pay.py", "def (")
+        self.row(ended="aborted")
+        self.write("pay.py", BAD)
+        self.done()
+        self.assertEqual(self.gate("Points")["state"], "good")
+
+    def test_a_press_holds_also_where_git_is_slow(self):
+        self.ask("Refactor the billing")
+        self.edit("billing.py", LONG + BAD)
+        self.run_("pytest", good=False)
+        root = self.done()["projects"][0]["root"]
+        for gate in ("Points", "Checks", "Behaviour"):
+            git = self.root / ".git"
+            git.rename(self.root / "git")  # for a moment nobody can look
+            git.mkdir()
+            self.assertEqual(self.row(do="leave", gate=gate, root=root)["projects"], [])
+            git.rmdir()
+            (self.root / "git").rename(git)
+        self.assertNotIn("bad", [x["state"] for x in self.one()["gates"]])
+        self.assertNotIn("not compared", [x["brief"] for x in self.one()["gates"]])
+
+    def test_git_that_fails_once_is_not_slow(self):
+        self.ask("let people pay")
+        index = self.root / ".git/HEAD"
+        kept = index.read_text()
+        index.write_text("nonsense")
+        self.edit("a.py", GOOD)
+        index.write_text(kept)
+        self.edit("pay.py", BAD)
+        self.assertIn("caught", self.held())
+
+    def test_a_settled_point_that_was_put_right_is_forgotten(self):
+        self.ask("let people pay")
+        self.edit("pay.py", BAD)
+        self.done()
+        self.row(do="leave", gate="Points", root=self.one()["root"])
+        self.later(lambda: self.edit("pay.py", GOOD))
+        self.later(lambda: self.edit("pay.py", BAD))
+        self.assertEqual(self.gate("Points")["brief"], "1 point")
+
+    def test_fix_settles_an_equal_one_beside_a_settled_one(self):
+        twice = "def pay(order):\n    try:\n        return send(order)\n    except Exception:\n        return None\n"
+        more = twice + "    try:\n        return post(order)\n    except Exception:\n        return None\n"
+        self.ask("let people pay")
+        self.edit("pay.py", twice)
+        self.done()
+        self.row(do="leave", gate="Points", root=self.one()["root"])
+        self.later(lambda: self.edit("pay.py", more))
+        self.assertEqual(self.gate("Points")["brief"], "1 point")
+        self.ask(self.gate("Points")["prompt"])
+        self.stop("It may stay, because the caller tells the user.")
+        self.stop("It may stay, because the caller tells the user.", again=True)
+        self.row(ended="answer")
+        self.assertEqual(self.gate("Points")["state"], "good")
+
+    def test_sensitive_code_that_was_taken_out_wants_a_review(self):
+        self.write("auth.py", LONG)
+        self.commit("Auth")
+        self.ask("take the old login out")
+        self.run_("rm auth.py", act=(self.root / "auth.py").unlink)
+        self.assertIn("/watchdawg:review", str(self.stop()) + str(self.stop(again=True)))
+        self.assertEqual((self.gate("Review")["state"], self.gate("Review")["brief"]), ("open", "sign-in and permissions: 0 of 48 lines read"))
+
+    def test_the_row_can_be_put_away_while_fix_works(self):
+        self.ask("let people pay")
+        self.edit("pay.py", BAD)
+        self.done()
+        self.ask(self.gate("Points")["prompt"])
+        self.row(do="hide")
+        for said, state in (("I need one thing first. Shall I tell the caller?", "bad"), ("I looked at it.\n\nShall I go on?", "bad"), ("What is in pay.py may stay, the caller tells the user.\n\nShall I commit?", "good")):
+            self.stop(said)
+            self.stop(said, again=True)
+            self.row(ended="answer")
+            self.assertEqual(self.row(do="show")["projects"][0]["gates"][0]["state"], state)
+            self.ask(self.gate("Points").get("prompt") or "thanks")
+            self.row(do="hide")
+
+    def test_a_repository_with_long_ids(self):
+        other = (Path(self.tmp.name) / "long").resolve()
+        other.mkdir()
+        try:
+            self.git("init", "-q", "-b", "main", "--object-format=sha256", cwd=other)
+        except Exception as why:
+            self.skipTest(f"this git knows no long ids: {why}")
+        (other / "old.py").write_text(LONG)
+        self.git("add", "-A", cwd=other)
+        self.git("commit", "-qm", "x", cwd=other)
+        self.git("checkout", "-qb", "theirs", cwd=other)
+        self.git("rm", "-q", "old.py", cwd=other)
+        os.environ["GIT_COMMITTER_DATE"] = "2020-01-01T00:00:00Z"
+        try:
+            self.git("commit", "-qm", "gone", cwd=other)
+        finally:
+            del os.environ["GIT_COMMITTER_DATE"]
+        self.git("checkout", "-q", "main", cwd=other)
+        self.ask("get what is new")
+        self.edit_at(other / "notes.py", GOOD)
+        self.git("merge", "-q", "theirs", cwd=other)
+        self.done()
+        self.assertEqual([x["text"] for x in self.row()["projects"]], ["+2 −0 in 1 file, in long"])
 
     def test_notes_from_an_older_version_break_nothing(self):
         self.ask("let people pay")

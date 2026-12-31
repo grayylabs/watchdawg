@@ -13,7 +13,7 @@ const SURFACES = ['terminal', 'desktop', 'vscode', 'mobile'] as const
 const TYPED = { command: 'watchdawg-row', args: '', origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 80 } } as const
 const DONE = { answer: '', durationMs: 1, isAborted: false, turnId: 't', reason: 'answer' } as const
 
-const POINTS = { title: 'Points', state: 'bad', brief: '1 point', text: '1 left', button: 'Fix', prompt: 'Put it right.', leave: true, lines: ['pay.py:4 every error is caught here'] }
+const POINTS = { title: 'Points', state: 'bad', brief: '1 point', text: '1 left', button: 'Fix', prompt: 'Put it right.', leave: 'Leave as is', lines: ['pay.py:4 every error is caught here'] }
 const CHECKS = { title: 'Checks', state: 'good', brief: 'checks passed', text: '`pytest` passed after the last change', button: 'Run checks', prompt: 'Run them.' }
 const REVIEW = { title: 'Review', state: 'open', brief: '0 of 48 lines read', text: '0 of 48 changed lines read by a reviewer', button: 'Review', command: 'watchdawg:review', args: '' }
 const CHANGED = { root: '/shop', name: '', text: '+48 −0 in 1 file', about: 'Since 14:05: +48 −0 in 1 file. It touches money', report: '**Watchdawg**: +48', gates: [POINTS, CHECKS, REVIEW], step: 0 }
@@ -24,7 +24,7 @@ const TO_REVIEW = { ...BOARD, projects: [{ ...CHANGED, gates: [REVIEW], step: 0 
 /** Stands for the engine and for row.py, and keeps what was started. */
 const engine = (on: On, says: unknown, refuses = '') => {
   const calls: string[][] = []
-  const answer = { now: typeof says === 'string' ? says : JSON.stringify(says), wait: Promise.resolve(), refuses: Promise.resolve(refuses) }
+  const answer: { now: string; pressed?: string; wait: Promise<void>; refuses: Promise<string> } = { now: typeof says === 'string' ? says : JSON.stringify(says), wait: Promise.resolve(), refuses: Promise.resolve(refuses) }
   on('env.get', () => ({ value: undefined }))
   on('session.id', () => ({ value: 's1' }))
   on('session.cwd', () => ({ value: '/shop' }))
@@ -34,9 +34,10 @@ const engine = (on: On, says: unknown, refuses = '') => {
   on('turn.complete', () => ({ text: '' }))
   on('session.end', () => ({ sessionId: 's1' }))
   on('process.run', async (_, e) => {
-    calls.push(['run', e.argv[0] ?? '', e.init?.stdin ?? ''])
+    const asks = e.init?.stdin ?? ''
+    calls.push(['run', e.argv[0] ?? '', asks])
     await answer.wait
-    return { value: { exitCode: 0, stdout: answer.now, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+    return { value: { exitCode: 0, stdout: JSON.parse(asks).do ? (answer.pressed ?? answer.now) : answer.now, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
   })
   on('prompt.submit', async (_, e) => {
     const why = await answer.refuses
@@ -74,7 +75,7 @@ for (const surface of SURFACES) {
   test(`one line with what is known and the next step, and all of it on demand: ${surface}`, async ($, on) => {
     const { asked } = engine(on, BOARD)
     await ends($)
-    expect(asked()).toEqual([{ hook_event_name: 'Row', session_id: 's1', cwd: '/shop', drawn: false, ended: 'answer' }])
+    expect(asked()).toEqual([{ hook_event_name: 'Row', session_id: 's1', cwd: '/shop', drawn: false, watch: 'on', ended: 'answer' }])
     const ui = await band($, surface)
     for (const text of [/^Watchdawg$/, /\+48 −0 in 1 file/, /✗ 1 point/, /✓ checks passed/, /○ 0 of 48 lines read/]) expect(await says(ui, text)).toBe(true)
     expect((await ui.find({ type: 'Button', key: 'go' }))?.props.label).toBe('Fix')
@@ -156,7 +157,7 @@ test('the buttons of the row itself ask row.py', async ($, on) => {
   await ui.press({ key: 'details' })
   for (const [key, more] of [['leave:0', { do: 'leave', gate: 'Points', root: '/shop' }], ['strict', { do: 'strict' }], ['off', { do: 'off' }], ['fresh', { do: 'fresh', root: '/shop' }]] as const) {
     await ui.press({ key })
-    expect(asked().at(-1)).toEqual({ hook_event_name: 'Row', session_id: 's1', cwd: '/shop', drawn: true, ...more })
+    expect(asked().at(-1)).toEqual({ hook_event_name: 'Row', session_id: 's1', cwd: '/shop', drawn: true, watch: 'on', ...more })
   }
 })
 
@@ -215,7 +216,7 @@ test('each of several projects can be seen', async ($, on) => {
 })
 
 test('after a look at another project the short row is about the next step again', async ($, on) => {
-  engine(on, { ...BOARD, projects: [CHANGED, { ...CHANGED, root: '/till', name: 'till', text: 'till', gates: [CHECKS], step: null }] })
+  engine(on, { ...BOARD, projects: [CHANGED, { ...CHANGED, root: '/till', name: 'till', text: 'till', about: 'All about till', gates: [CHECKS], step: null }] })
   await ends($)
   const ui = await band($)
   await ui.press({ key: 'details' })
@@ -226,20 +227,68 @@ test('after a look at another project the short row is about the next step again
   await ui.press({ key: 'next' })
   await $.turn.start({ text: '', turnId: 't' })
   await ends($)
+  expect(await says(ui, /All about till/)).toBe(true) // the user is still looking at it
+  await ui.press({ key: 'details' })
+  await $.turn.start({ text: '', turnId: 't' })
+  await ends($)
+  await ui.press({ key: 'details' })
   expect(await says(ui, /touches money/)).toBe(true)
 })
 
-test('a press that gets no answer says so, and changes nothing', async ($, on) => {
-  const { calls, answer } = engine(on, BOARD)
+test('a press that gets no answer says so, and shows how things are', async ($, on) => {
+  const { calls, answer, asked } = engine(on, BOARD)
   await ends($)
   const ui = await band($)
   await ui.press({ key: 'details' })
-  answer.now = ''
+  answer.pressed = ''
   for (const key of ['strict', 'hide']) {
     await ui.press({ key })
-    expect(calls.at(-1)?.[1]).toMatch('gave no answer')
+    expect(calls.filter((x) => x[0] === 'toast').at(-1)?.[1]).toMatch('no answer within 10 seconds')
+    expect(asked().at(-1)?.do).toBe(undefined)
     expect(await says(ui, /touches money/)).toBe(true)
   }
+  answer.now = JSON.stringify({ ...BOARD, level: 'strict' }) // the press came through, only the answer took too long
+  await ui.press({ key: 'strict' })
+  expect((await ui.find({ type: 'Button', key: 'strict' }))?.props.variant).toBe('primary')
+  answer.now = ''
+  await ui.press({ key: 'on' })
+  expect(await says(ui, /Watchdawg/)).toBe(false) // better none than one that isn't true any more
+})
+
+test('a row that is gone says nothing in the place of a message', async ($, on) => {
+  const { answer, asked } = engine(on, BOARD)
+  await ends($)
+  await band($)
+  await ends($)
+  expect(asked().at(-1)?.drawn).toBe(true)
+  answer.now = ''
+  await ends($)
+  await settle()
+  await ends($)
+  expect(asked().at(-1)?.drawn).toBe(false)
+})
+
+test('the command that hides the row says only what is so', async ($, on) => {
+  const { answer } = engine(on, BOARD)
+  await ends($)
+  await band($)
+  answer.pressed = '' // the press got no answer, and the row is still there
+  expect((await $.command.run(TYPED)).text).toMatch('could not be changed')
+  answer.pressed = JSON.stringify({ hidden: true })
+  expect((await $.command.run(TYPED)).text).toMatch('is hidden')
+  answer.pressed = JSON.stringify(BOARD)
+  expect((await $.command.run(TYPED)).text).toMatch('is back')
+})
+
+test('looser rules can be accepted', async ($, on) => {
+  const rules = { title: 'Rules', state: 'open', brief: 'looser rules', text: 'They ask for less', leave: 'Accept' }
+  const { asked } = engine(on, { ...BOARD, projects: [{ ...CHANGED, gates: [rules], step: null }] })
+  await ends($)
+  const ui = await band($)
+  await ui.press({ key: 'details' })
+  expect((await ui.find({ type: 'Button', key: 'leave:0' }))?.props.label).toBe('Accept')
+  await ui.press({ key: 'leave:0' })
+  expect(asked().at(-1)).toEqual({ hook_event_name: 'Row', session_id: 's1', cwd: '/shop', drawn: true, watch: 'on', do: 'leave', gate: 'Rules', root: '/shop' })
 })
 
 test('without an answer it says so once', async ($, on) => {

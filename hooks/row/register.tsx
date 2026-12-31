@@ -19,29 +19,33 @@ const COLOR = { good: 'success', bad: 'error', open: 'warning', idle: 'inactive'
 let isDrawn = false // then the row says what a message would say otherwise
 let asked = 0 // questions so far. An answer to an earlier one than the last comes too late
 let turns = 0 // counts beginnings and ends, so that what takes a while can tell whether another turn has begun
+let level: unknown // the plugin's own setting `watch`. A hook gets it from Claude Code, a program that we start doesn't
 let isSilent = false // it has said already that it gets no answer
-const NO_ANSWER = 'Watchdawg gave no answer. It needs Python 3.9 or newer, and git'
+const LIMIT = 10 // seconds for one answer. The next prompt waits for it, and gives up after 15
+const NO_ANSWER = `Watchdawg gave no answer within ${LIMIT} seconds, or could not start. It needs Python 3.9 or newer, and git`
 
 /** Asks row.py for the state of things. `more`: how the turn ended, or which button of the row itself was pressed. */
 const ask = async ($: EngineInterface, more: { ended?: string; do?: string; root?: string; gate?: string } = {}): Promise<{ now: Board | null; fault?: string }> => {
   const python = (await $.env.get('WINDIR')) ? 'python' : 'python3'
-  const event = { hook_event_name: 'Row', session_id: await $.session.id(), cwd: await $.session.cwd(), drawn: isDrawn, ...more }
+  const event = { hook_event_name: 'Row', session_id: await $.session.id(), cwd: await $.session.cwd(), drawn: isDrawn, watch: level, ...more }
   const { stdout } = await $.process.run([python, `${$.plugin.root}/skills/review/scripts/watch.py`], {
     stdin: JSON.stringify(event),
-    timeoutMs: 10000, // the next prompt waits for this one, and gives up after 15 seconds
+    timeoutMs: LIMIT * 1000,
   })
   const found = JSON.parse(stdout || 'null')
   if (typeof found?.systemMessage === 'string') return { now: null, fault: found.systemMessage }
   return { now: found?.hidden || (typeof found?.text === 'string' && Array.isArray(found.projects)) ? found : null }
 }
 
-/** Without Python, or without an answer in time, there is no row: better none than one that isn't true any more. After a press the old one stays, because nothing happened. */
+/** Without Python, or without an answer in time, there is no row: better none than one that isn't true any more. A press may have come through all the same, so then it asks once more how things are. */
 const refresh = async ($: EngineInterface, more: Parameters<typeof ask>[1] = {}) => {
   const mine = ++asked
-  const { now, fault = NO_ANSWER } = await ask($, more).catch(() => ({ now: null, fault: undefined })) // said in the next line
+  let { now, fault = NO_ANSWER } = await ask($, more).catch(() => ({ now: null, fault: undefined })) // said in the next line
   if (!now && (more.do || !isSilent)) $.ui.toast(fault)
+  if (!now && more.do && mine === asked) now = (await ask($).catch(() => ({ now: null }))).now // that it failed is said already
   isSilent = !now
-  if (mine === asked && (now || !more.do)) await update($, board, () => now)
+  if (!now || now.hidden) isDrawn = false
+  if (mine === asked) await update($, board, () => now)
   return now
 }
 
@@ -54,6 +58,7 @@ const refreshLater = async ($: EngineInterface, more?: Parameters<typeof ask>[1]
 
 export const register: Register = (on, options) => {
   if (options.row === false) return
+  level = options.watch
 
   on('session.start', async ($, e, next) => {
     await $.command.register({ name: SHOW, description: "Shows or hides Watchdawg's row above the prompt" })
@@ -64,15 +69,16 @@ export const register: Register = (on, options) => {
 
   on('command.run', { command: SHOW }, async ($) => {
     const before = await read($, board)
-    const now = await refresh($, { do: before && !before.hidden ? 'hide' : 'show' })
-    return { text: now ? (now.hidden ? `The row is hidden. /${SHOW} brings it back` : 'The row is back') : 'Nothing has changed' }
+    const hides = Boolean(before && !before.hidden)
+    const now = await refresh($, { do: hides ? 'hide' : 'show' })
+    if (!now || Boolean(now.hidden) !== hides) return { text: 'The row could not be changed. Try it once more' }
+    return { text: hides ? `The row is hidden. /${SHOW} brings it back` : 'The row is back' }
   })
 
   on('turn.start', async ($, e, next) => {
     if (!e.agentId) {
       turns++
       await update($, isWorking, () => true)
-      await update($, at, () => '') // the short row is about the next step again
     }
     return next(e)
   })
@@ -95,8 +101,8 @@ export const register: Register = (on, options) => {
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     const now = await read($, board)
     // Not every app sends all that the types promise, and a fault in here would only make the row vanish. So it relies on nothing
-    if (!now || now.hidden || e.props?.hasSurvey || e.props?.view?.agentId) return next(e)
-    isDrawn = true
+    isDrawn = Boolean(now && !now.hidden && !e.props?.hasSurvey && !e.props?.view?.agentId)
+    if (!now || now.hidden || !isDrawn) return next(e)
 
     const { Box, Button, Text } = $.ui.resolve(e)
     const works = await read($, isWorking)
@@ -138,7 +144,7 @@ export const register: Register = (on, options) => {
           <Text bold>{gate.title}</Text>
           <Text dimColor={gate.state === 'idle'}>{gate.text}</Text>
           {gate.state === 'good' ? null : press(gate, `do:${n}`, n === project?.step)}
-          {gate.leave && !works ? does(`leave:${n}`, 'Leave as is', () => refresh($, { do: 'leave', gate: gate.title, root: project?.root })) : null}
+          {gate.leave && !works ? does(`leave:${n}`, gate.leave, () => refresh($, { do: 'leave', gate: gate.title, root: project?.root })) : null}
         </Box>
         {(gate.lines ?? []).map((x, i) => (
           <Text key={`${n}:${i}`} dimColor wrap="truncate-end">{`   ${x}`}</Text>

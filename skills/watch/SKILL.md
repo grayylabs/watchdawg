@@ -39,7 +39,7 @@ Unless you were given notes by Watchdawg in this session, run `watchdawg watch` 
 
 ## If the user wants to set it
 
-All of it stands in `.watchdawg/RULES.md`, which belongs to the project and can be committed. Write it only when the user asks. It holds from their next request on.
+All of it stands in `.watchdawg/RULES.md`, which belongs to the project and can be committed. Write it only when the user asks. It holds from their next request on. If it asks for less than before, the user has to say so with this command (`/watchdawg:watch`), press Accept in the row, or begin a new session: until then the old rules go on. Tell them that. With the command, what they name themselves counts at once (`off`, a rule, `Ask: off`), and `/watchdawg:watch accept` takes everything as it stands in the file, without a change by you.
 
 ```
 Watch: strict
