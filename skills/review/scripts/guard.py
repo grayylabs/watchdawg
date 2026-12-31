@@ -3,6 +3,8 @@
 Only what is plain to see: a command that hides in a script or a variable isn't found. This saves from accidents, it's no lock.
 Python's standard library and git, nothing else, and no model."""
 
+import contextlib
+import io
 import os
 import re
 import shlex
@@ -11,30 +13,56 @@ from pathlib import Path
 
 import popular
 
-ENDS = {";", "&&", "||", "|", "&", "(", ")", "\n", "|&"}
 RISKY = re.compile(r"\b(rm|git|npm|pnpm|yarn|bun|npx|pip3?|uv|poetry|pipx)\b")
 INSTALLS = {"npm": {"install", "i", "add"}, "pnpm": {"add", "install", "i"}, "yarn": {"add"}, "bun": {"add", "install", "i"}, "pip": {"install"}, "pip3": {"install"}, "uv": {"add"}, "poetry": {"add"}, "pipx": {"install"}}
 
 
+def no_texts(command):
+    """A command without what is only text in it: a file that is written with `cat <<EOF` runs nothing."""
+    return re.sub(r"(?s)<<-?\s*(['\"]?)(\w+)\1.*?\n\s*\2\b", " ", command)
+
+
+class Lines(io.StringIO):
+    def readline(self, *_):
+        """What shlex skips as a remark ends before the end of the line, not after it: there the next command begins."""
+        at, text = self.tell(), self.getvalue()
+        end = text.find("\n", at)
+        self.seek(len(text) if end < 0 else end)
+        return ""
+
+
+def split(text):
+    lexer = shlex.shlex(Lines(text), posix=True, punctuation_chars=";&|()<>\n")
+    lexer.whitespace, lexer.whitespace_split = " \t\r", True
+    return list(lexer)
+
+
+def words(command):
+    """All words of a command line in their order, and the signs between them, the ends of lines too. What can't be read is left out."""
+    text = no_texts(command[:20000]).replace("\\\n", " ")
+    try:
+        return split(text)  # a quote may go over several lines
+    except ValueError:
+        out = []
+        for row in text.split("\n"):
+            with contextlib.suppress(ValueError):
+                out += [*split(row), "\n"]
+        return out
+
+
+def sign(word):
+    return bool(word) and set(word) <= set(";&|()\n")
+
+
 def calls(command):
-    """The single commands in a line, each as a list of words. What can't be read is left out."""
-    text = re.sub(r"(?s)<<-?\s*(['\"]?)(\w+)\1.*?\n\s*\2\b", " ", command).replace("\\\n", " ")
-    out = []
-    for row in text.split("\n"):
-        try:
-            lexer = shlex.shlex(row, posix=True, punctuation_chars=True)
-            lexer.whitespace_split = True
-            words = list(lexer)
-        except ValueError:
-            continue
-        now = []
-        for w in [*words, ";"]:
-            if w in ENDS or set(w) <= set(";&|()"):
-                if now:
-                    out.append(now)
-                now = []
-            else:
-                now.append(w)
+    """The single commands in a line, each as a list of words."""
+    out, now = [], []
+    for w in [*words(command), ";"]:
+        if not sign(w):
+            now.append(w)
+        elif now:
+            out.append(now)
+            now = []
     return out
 
 

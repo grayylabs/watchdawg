@@ -312,6 +312,24 @@ class Repo:
     def text(self, version, path):
         return self.git("cat-file", "blob", f"{version}:{path}", check=False)
 
+    def ids(self, version, names):
+        """The ids of these files in a version. One that isn't there has none."""
+        rows = (x.partition("\t") for x in self.git("ls-tree", "-r", "-z", version).split("\0"))
+        return {name: about.split()[-1] for about, _, name in rows if name in names}
+
+    def mixed(self, version, other, names):
+        """A version with these files as they are in another one."""
+        index = self.run / f"index-{secrets.token_hex(4)}"
+        env = dict(self.env, GIT_INDEX_FILE=str(index))
+        rows = {name: about.split() for about, _, name in (x.partition("\t") for x in self.git("ls-tree", "-r", "-z", other).split("\0")) if name in names}
+        try:
+            self.git("read-tree", version, env=env)
+            self.git("update-index", "-z", "--index-info", env=env, given="".join(f"{rows[n][0]} {rows[n][2]}\t{n}\0" if n in rows else f"0 {'0' * 40}\t{n}\0" for n in sorted(names)))
+            return self.git("write-tree", env=env).strip()
+        finally:
+            if index.exists():
+                index.unlink()
+
     def texts(self, files):
         """Which of these are text, although git calls them binary: a few odd characters don't make a file binary. Git is asked once for all of them, because there may be thousands."""
         ids = {f["path"]: [x for x in re.search(r"(?m)^index (\w+)\.\.(\w+)", f["text"]).groups() if x.strip("0")] for f in files}

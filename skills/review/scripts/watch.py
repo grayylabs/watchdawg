@@ -15,9 +15,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from datetime import datetime
 from pathlib import Path
-from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 SKILL = Path(__file__).resolve().parent.parent.parent
@@ -30,19 +28,20 @@ MOST_FILES, MOST_CODE = 150, 4_000_000  # changed files that are looked at, and 
 CORRECTS = re.compile(r"^\W*(no|nope|stop|don'?t|never|again|wrong)\b[,.! ]|\b(i|we) (already |have |just )*(said|told you|asked you)\b|\byou (still|again|keep|always) \w+|\bwe (never|always|don'?t) \w+ (\w+ )*(here|in this)\b|\bhow (many times|often)\b", re.I)
 CHECKS = r"\b(pytest|unittest|tox|nox|jest|vitest|mocha|ava|playwright|cypress|rspec|phpunit|pest|ctest|tsc|vue-tsc|mypy|pyright|ruff|eslint|biome|xcodebuild|gradlew?|mvnw?)\b|\b(npm|pnpm|yarn|bun|deno|cargo|go|dotnet|swift|mix|make|just|rake|composer|flutter|dart|zig|bazel|sbt)\s+(run\s+)?[\w:.-]*(test|check|lint|build|vet|clippy|typecheck|verify|ci|spec|analyze)"
 RAN = re.compile(CHECKS + r"|\b(python[\d.]*|node|ruby|php|perl|deno|bun|tsx|ts-node|go run|cargo run|java|bash|sh)\s+(?!-V|--version)\S|(^|[;&|]\s*)\./\S|\bwatchdawg(\.py)?\W+(run|prove)\b|\bcurl\b.*\blocalhost\b")
-A_CHECK = re.compile(CHECKS + r"|(\b|_)(tests?|specs?|checks?)(\b|_)")  # those of them that say whether the code works
 CLEANS = re.compile(r"\b(refactor\w*|clean(ing|ed)?[ -]?up|simplif\w+|tid(y|ied)|restructur\w+|reorgani[sz]\w+|dedup\w*|split (it |this |them )?up)\b", re.I)
 THINGS = r"(job|task|script|function|button|command|tool|hook|handler|routine|method|endpoint|step|policy|timer|worker|cron|queue)"
-NOT_WANTED = re.compile(r"(\b(do|does|did) not|n['’]t|\b(not|never|without|avoid|no))\s+((any|to|do|the)\s+)*$", re.I)  # right before the word: "don't refactor"
-TO_BE_BUILT = re.compile(rf"\b(add|write|create|build|make|need|want)\b.*\b{THINGS}\s+(that|which|to|for)\s+(\w+\s+)?$", re.I)  # "a script to clean up"
-A_NEW, THING = re.compile(r"\b(an?|the|this|that|new|add|write|create|build)\s+$", re.I), re.compile(rf"\s+{THINGS}\b", re.I)  # "a cleanup job"
-BIG_LINES, BIG_FILES = 300, 10  # more than a person reads in passing
-MOST_POINTS = 30  # that one press of Fix names
+NOT_WANTED = re.compile(r"(?<!why )(\b(do|does|did) not|\b(don|doesn|didn|won|shouldn|mustn|can|couldn)['’]?t|\b(not|never|without|avoid|no|cannot))\s+((just|even|any|to|do|the|it|you|us|need|want|have|try|trying|going|start|be|time|able)\s+)*$", re.I)  # right before the word: "don't refactor"
+TO_BE_BUILT = re.compile(rf"\b(add|write|create|build|make|need|want)\b.*\b{THINGS}\s+(that|which|to|for)\s+(?!be\s)(\w+\s+)?$", re.I)  # "a script to clean up"
+A_NEW, THING = re.compile(r"(?<!do )(?<!run )(?<!finish )(?<!start )\b(an?|the|this|that|new|add|write|create|build)\s+$", re.I), re.compile(rf"\s+{THINGS}\b(?!\s+by\b)", re.I)  # "a cleanup job"
 TEXTS = (".md", ".mdx", ".markdown", ".rst", ".adoc", ".txt")
-PRESSED = "(a button)"  # stands among the user's words for what a button sent
-# A message that no person wrote: one that begins with a tag of the program, or is nothing but one tag
-PROGRAM = re.compile(r"<(task-notification|system-reminder|local-command-|command-|bash-|ci-monitor-event|side-sessions-event|teammate-message|agent-message)|(?s:<([a-z][\w-]*)[\s>].*</\2>\s*$)|\[SYSTEM NOTIFICATION|Another Claude session sent")
-FAILED = re.compile(r"\b[1-9]\d* (failed|failing|failures?|errors?)\b|^(FAILED|FAIL)\b|\bfailures=[1-9]", re.M)
+PRESSED = "·"  # stands among the user's words for what a button sent, and is none
+# A message that no person wrote: one that begins with a tag of the program, or is nothing but one tag with a name like theirs
+PROGRAM = re.compile(r"<(task-notification|system-reminder|local-command-|command-|bash-|ci-monitor-event|side-sessions-event|teammate-message|agent-message)|(?s:<([a-z]\w*-[\w-]*)[\s>](?:(?!</\2>).)*</\2>\s*$)|\[SYSTEM NOTIFICATION|Another Claude session sent")
+RULED = re.compile(r"\b(rules?|watch\w*|strict)\b", re.I)  # the user speaks about our own settings
+# ... and wants less of them. That has to be said plainly: "strict mode", "a rule for discounts" and "watch mode" are about the code
+LOOSENED = re.compile(r"\bwatchdawg\b|\bRULES\.md\b|\bwatch(ing)?\b\W{0,3}(is |to )?(off|on)\b|\b(off|stop|disable|end|pause)\b( \w+){0,2} watch(ing|er)?\b(?! mode)|\b(remove|drop|delete|change|loosen|forget|disable|ignore)\b( \w+){0,3} rules?\b", re.I)
+FAILED = re.compile(r"\b[1-9]\d* (failed|failing|failures?|errors?)\b(?! \(\d+ fixed, 0 remaining\))|^(FAILED|FAIL)\b|\bfailures=[1-9]|\berror TS\d+:|^error\[", re.M)
+MOVES = re.compile(r"\bgit\b.*\b(pull|merge|checkout|switch|rebase|cherry-pick)\b", re.S)
 
 
 # ---------------------------------------------------------------- what it remembers
@@ -72,7 +71,9 @@ class Memory:
         else:
             self.lock = watchdawg.Repo.wait_for_lock(self.folder / "lock")
         self.file = self.folder / "session.json"
-        self.data = {"asked": [], "roots": {}, "told": [], "ran": [], "slow": [], "warned": [], "edits": 0, "held_up": False, "refused": [], "rule": False, "told_rules": False, "row": None, "later": [], "plain": "", "began": 0}
+        self.data = {"asked": [], "roots": {}, "told": [], "ran": [], "slow": [], "warned": [], "edits": 0, "held_up": False, "refused": [], "rule": False, "told_rules": False, "plain": "", "began": 0,
+                     # for the row above the prompt (row.py), and kept until the session ends
+                     "since": {}, "words": [], "runs": [], "named": {}, "read": {}, "cleaned": {}, "wish": False, "stay": {}, "fixes": {}, "answering": None, "asks": False, "sent": [], "held": {}, "moving": {}, "level": "", "here": None, "hidden": False, "drawn": False}
         with contextlib.suppress(OSError, ValueError):
             self.data.update(json.loads(self.file.read_text("utf-8")))
 
@@ -85,13 +86,13 @@ class Memory:
         os.close(self.lock)
 
 
-def project(memory, root):
+def project(memory, root, wait=SLOW):
     """The project as the review sees it too, but with everything that git has to write in our own folder."""
     import watchdawg
     place = memory.folder / hashlib.sha256(root.encode()).hexdigest()[:16]
     place.mkdir(exist_ok=True)
     os.chdir(root)
-    return watchdawg.Repo(home=place, wait=SLOW)
+    return watchdawg.Repo(home=place, wait=wait)
 
 
 def root_of(path):
@@ -121,13 +122,43 @@ def remember(memory, root):
         return
     try:
         repo = project(memory, root)
-        level, rules, wrong = settings(repo, None)
+        *said, wrong = settings(repo, None)
+        level, rules, free_ = held_to(data, root, [*said, free(repo)])
+        level = data["level"] or level
         known, unknown = guard.uncommitted(root) if level != "off" else ([], [])
-        data["roots"][root] = {"tree": repo.tree() if level != "off" else "", "level": level, "rules": rules, "when": time.time(), "open": known + unknown, "free": free(repo)}
+        data["roots"][root] = {"tree": repo.tree() if level != "off" else "", "level": level, "rules": rules, "said": said, "when": time.time(), "open": known + unknown, "free": free_, "freed": free(repo)}
+        if level != "off" and root not in data["since"]:
+            begin(data, repo, root, data["roots"][root]["tree"])
         data["warned"] += [x for x in wrong if x not in data["warned"]]
         repo.release()
     except (subprocess.TimeoutExpired, OSError, SystemExit):
         data["slow"].append(root)
+
+
+def begin(data, repo, root, tree=None):
+    """From here on the row above the prompt counts what changes in this project."""
+    data["since"][root] = {"tree": tree or repo.tree(), "head": repo.commit("HEAD"), "when": time.time()}
+
+
+def held_to(data, root, said):
+    """[level, rules, no questions?] of a project. What the agent loosened there unasked doesn't count, until the user says so."""
+    kept = data["held"].get(root)
+    return [kept[0], [tuple(x) for x in kept[1]], kept[2]] if kept else said
+
+
+def guarded(data, repo, root):
+    """What holds in this project now. If the agent changed its rules without being asked, the user hears of it, and what it loosened stays."""
+    kept, now = data["roots"].get(root), [*settings(repo, None)[:2], free(repo)]
+    if kept and kept["level"]:
+        level, rules = kept.get("said") or (kept["level"], kept["rules"])
+        before, asked = [level, [tuple(x) for x in rules], kept.get("freed", now[2])], "\n".join(data["asked"])
+        looser = LEVELS.index(now[0]) < LEVELS.index(before[0]) or not set(before[1]) <= set(now[1]) or now[2] and not before[2]
+        if now != before and not (LOOSENED if looser else RULED).search(asked):
+            said = f"{RULES} was changed, and you didn't ask for that"
+            data["warned"] += [said] * (said not in data["warned"])
+            if looser:
+                data["held"].setdefault(root, before)
+    return held_to(data, root, now)
 
 
 def settings(repo, given):
@@ -220,11 +251,12 @@ def rules_text():
 def on_start(event, memory):
     """A new session, one that goes on after its history was shortened, or a helper: each begins without the rules."""
     if event["hook_event_name"] == "SessionStart":
+        memory.data["here"] = root_of(event.get("cwd") or os.getcwd())
         for old in home().iterdir():  # what sessions left behind that nobody ended
             if old != memory.folder and time.time() - old.stat().st_mtime > 7 * 86400:
                 away(old)
     root = root_of(event.get("cwd") or os.getcwd())
-    level = settings(Folder(root), None)[0] if root else os.environ.get("CLAUDE_PLUGIN_OPTION_WATCH", "on")
+    level = memory.data["level"] or (settings(Folder(root), None)[0] if root else os.environ.get("CLAUDE_PLUGIN_OPTION_WATCH", "on"))
     if level != "off":
         memory.data["told_rules"] = True
         return context(event, "Watchdawg is beside you while you write code. These rules hold for all code in this session:\n\n" + rules_text())
@@ -235,19 +267,31 @@ class Folder:
         self.root = Path(root)
 
 
+def one(text):
+    """The same words, however the lines are broken."""
+    return " ".join(text.split())
+
+
 def on_prompt(event, memory):
     said = event.get("prompt") or ""
     if not said.strip() or PROGRAM.match(said.lstrip()) or said.lstrip().startswith(OPENING):
         return None
-    data, one = memory.data, lambda x: " ".join(x.split())  # noqa: E731
-    row, data["row"] = data["row"] or {}, None
-    command = re.match(r"\s*/watchdawg:\w+", said)  # its name is no word about our own rules
+    data = memory.data
+    command = re.match(r"\s*/watchdawg:(?!watch\b)\w+", said)  # its name is no word about our own rules. That of `watch` is one
     words = said[command.end():] if command else said
-    if one(words) in ("", one(row.get("args" if command else "prompt") or "")):  # a button was pressed. The names of files and folders in there are no words of the user, and allow nothing
+    if not data["asked"]:
+        data["wish"] = False
+    data["answering"] = None
+    if not words.strip() or mark(one(words)) in data["sent"]:  # a button was pressed, now or earlier. The names of files and folders in there are no words of the user, and allow nothing
         data["asked"] = [*data["asked"], PRESSED][-6:]
+        if not command:
+            data["answering"] = data["fixes"].get(mark(one(words)))
         return None
-    data["asked"] = [*data["asked"], words[:3000]][-6:]
+    data["asked"], data["words"] = [*data["asked"], words[:3000]][-6:], [*data["words"], words[:3000]][-40:]
+    data["wish"] |= tidying([words[:3000]])
     data["refused"] = [[command, True] for command, _ in data["refused"]][-20:]  # the user has spoken since
+    if LOOSENED.search(words):
+        data["held"] = {}
     if CORRECTS.search(said[:400]) and data["told_rules"] and not data["rule"]:
         data["rule"] = True
         return context(event, "Watchdawg: this may be a correction that holds beyond this request. If it is, do what the user asks first. Then offer in one line to keep it: a line in .watchdawg/RULES.md if a pattern can find it, else in the project's file for agents. Write it only if they say yes. If it isn't, don't mention this.")
@@ -262,6 +306,8 @@ def before(event, memory):
         return None
     import guard
     data["began"] = time.time()
+    if MOVES.search(command):
+        come(memory, [x for x in places(event) if x in data["since"]])
     root = root_of(event.get("cwd") or os.getcwd())
     kept = data["roots"].get(root) or {}
     if kept.get("level") == "off" or kept.get("free") or [command, True] in data["refused"] or wanted(command, data["asked"]):
@@ -283,32 +329,83 @@ def after(event, memory):
     data, given, answer = memory.data, event.get("tool_input") or {}, event.get("tool_response")
     base = event.get("cwd") or ""
     if event.get("tool_name") not in EDITS:
-        command = blank_texts(given.get("command", ""))
-        if not data["plain"] and data["began"] and any(ungoverned(base, x) for x in written(base, command, data["began"])):
+        import checks
+        import guard
+        command = guard.no_texts(given.get("command", ""))
+        if not data["plain"] and data["began"] and data["level"] != "off" and any(ungoverned(base, x) for x in written(base, command, data["began"])):
             data["plain"] = base
-        if RAN.search(command):
-            printed = answer.get("stdout", "") + answer.get("stderr", "") if isinstance(answer, dict) else ""
-            good = event["hook_event_name"] == "PostToolUse" and not FAILED.search(str(printed)[-20000:])
-            data["ran"] = [*data["ran"], {"what": given["command"][:200], "good": good, "when": time.time(), "edits": data["edits"], "root": ran_in(base, command)}][-30:]
+        if data["moving"]:
+            came(memory)
+        if re.search(r"\bwatchdawg(\.py)?\b.*\bcover\b", command):  # what was read is noted now: the next review begins new books
+            import row
+            row.board(event, memory)
+        if event.get("is_interrupt"):  # the user stopped it, so it says nothing
+            return None
+        found = checks.found(command, base, root_of)
+        if found or RAN.search(command):
+            printed = str(answer.get("stdout", "")) + str(answer.get("stderr", "")) if isinstance(answer, dict) else ""
+            well = event["hook_event_name"] == "PostToolUse"
+            good, tool = well and not FAILED.search(printed[-20000:]), RAN.search(command)
+            told = event.get("error") if isinstance(event.get("error"), str) else ""
+            roots = {x["root"] for x in found} or {root_of(x[0]) for x in checks.steps(command, base)}
+            run = {"what": given["command"][:200], "tool": tool[0].lower() if tool else found[0]["label"], "good": good, "when": time.time(), "edits": data["edits"], "roots": sorted(roots)}
+            data["ran"] = [*data["ran"], run][-30:]
+            # One in the background ends later, and one that isn't installed has checked nothing
+            if found and not given.get("run_in_background") and (well or not checks.NOT_THERE.search(printed + told)):
+                rows = [dict(x, good=checks.verdict(good, printed, command, x)) for x in found]
+                data["runs"] = [*data["runs"], {"good": good, "when": run["when"], "checks": rows, "trees": trees(memory, {x["root"] for x in found})}][-100:]
             return None if good else stuck(event, data)
         return None
     if event["hook_event_name"] == "PostToolUseFailure":
         return None
     data["edits"] += 1
     files = event.get("files") or [given.get("file_path") or given.get("notebook_path") or ""]
-    data["plain"] = data["plain"] or next((base for f in files if ungoverned(base, f)), "")
+    data["plain"] = data["plain"] or data["level"] != "off" and next((base for f in files if ungoverned(base, f)), "") or ""
     notes = [x for x in (edited(memory, base, f) for f in files if f) if x]
     if notes:
         return context(event, "Watchdawg, about the lines you just wrote:\n" + "\n".join(notes) + "\nPut right what is true. What is right as it stands stays, with its reason beside it.")
 
 
-def ran_in(base, command):
-    """The project in which the last part of a command ran."""
-    import guard
-    for words in guard.calls(command[:20000]):
-        if words[0] in ("cd", "pushd") and len(words) > 1:
-            base = os.path.join(base, os.path.expanduser(words[-1]))
-    return root_of(base)
+def trees(memory, roots):
+    """How these projects look at this moment."""
+    out = {}
+    for root in roots:
+        if root in memory.data["since"]:
+            with contextlib.suppress(subprocess.TimeoutExpired, OSError, SystemExit):  # then nobody knows which code that check saw, and it doesn't count
+                repo = project(memory, root)
+                out[root] = repo.tree()
+                repo.release()
+    return out
+
+
+def come(memory, roots):
+    """Before git brings other versions of the files: how do they look?"""
+    data = memory.data
+    data["moving"] = {root: [tree, project(memory, root).commit("HEAD")] for root, tree in trees(memory, roots).items()}
+
+
+def came(memory):
+    """After `git pull` and the like: what came from commits that are older than our beginning is nobody's work of today. There, the beginning moves along."""
+    data, moving = memory.data, memory.data["moving"]
+    data["moving"] = {}
+    for root, (old, head) in moving.items():
+        with contextlib.suppress(subprocess.TimeoutExpired, OSError, SystemExit):  # then it counts as changed, as before
+            repo = project(memory, root)
+            new, now = repo.tree(), repo.commit("HEAD")
+            changed_ = repo.names(old, new) if head and now != head else ()
+            for start in (data["since"].get(root), data["roots"].get(root)) if changed_ else ():
+                if start and start["tree"]:
+                    rows = repo.git("log", "--no-renames", "--no-merges", "--name-only", "-z", "--format=%x01%ct", f"{head}...{now}").split("\x01")[1:]
+                    late, all_ = set(), set()
+                    for when, names in ((x.partition("\0")[0].strip(), x.partition("\0")[2].strip("\n\0")) for x in rows):
+                        names = {n.lstrip("\n") for n in names.split("\0") if n.strip()}
+                        all_ |= names
+                        late |= names if int(when) >= int(start["when"]) else set()  # git counts in whole seconds
+                    theirs = (changed_ & all_) - late - repo.names(start["tree"], old)  # and nobody had touched it here
+                    if theirs == repo.names(start["tree"], new) and "head" in start:
+                        start["head"] = now
+                    start["tree"] = repo.mixed(start["tree"], new, theirs)
+            repo.release()
 
 
 def written(base, command, since):
@@ -336,10 +433,9 @@ def ungoverned(base, name):
 
 def stuck(event, data):
     """The same check failed again and again, with edits in between. Then the next guess helps less than a look at the cause."""
-    tool = lambda x: (RAN.search(x["what"]) or [""])[0].lower()  # noqa: E731
     fails, last = 0, None
     for x in reversed(data["ran"]):
-        if tool(x) != tool(data["ran"][-1]):
+        if x.get("tool") != data["ran"][-1].get("tool"):
             continue
         if x["good"]:
             break
@@ -372,12 +468,16 @@ def edited(memory, base, name):
     fresh = [p for p in found if slop.KINDS[p.kind][1] and key(p, root, text) not in data["told"]]
     if fresh:
         data["told"] += [key(p, root, text) for p in fresh]
+        note(data, root, [p for p in found if slop.KINDS[p.kind][1]])
         return slop.shown(fresh, 8)
 
 
-def blank_texts(command):
-    """A command without what is only text in it: a file that is written with `cat <<EOF` runs nothing."""
-    return re.sub(r"(?s)<<-?\s*(['\"]?)(\w+)\1.*?\n\s*\2\b", " ", command)
+def note(data, root, points):
+    """How many points of each kind were named in each file, at most at once. So one that was only reworded counts once."""
+    there, now = data["named"].setdefault(root, {}), {}
+    for p in points:
+        now[f"{p.name}\t{p.kind}"] = now.get(f"{p.name}\t{p.kind}", 0) + 1
+    there.update({k: max(n, there.get(k, 0)) for k, n in now.items()})
 
 
 def gather(event, memory, root):
@@ -388,9 +488,8 @@ def gather(event, memory, root):
     try:
         repo = project(memory, root)
         files, _ = changed(repo, kept["tree"])
-        if settings(repo, None)[:2] != (kept["level"], [tuple(x) for x in kept["rules"]]) and not re.search(r"\b(rules?|watch\w*|strict)\b", "\n".join(data["asked"]), re.I):
-            data["warned"].append(f"{RULES} was changed, and you didn't ask for that")
-        found = everything(repo, files, "\n".join(data["asked"]), ready(kept["rules"])) + unproven(repo, files, data["ran"], event.get("last_assistant_message") or "") if files else []
+        guarded(data, repo, root)
+        found = everything(repo, files, "\n".join(data["asked"]), ready(kept["rules"])) + unproven(repo, root, files, data, event.get("last_assistant_message") or "") if files else []
         found += unseen(files, data["ran"]) if kept["level"] == "strict" else []
         repo.release()
         return files, found
@@ -401,59 +500,74 @@ def gather(event, memory, root):
 
 def at_end(event, memory):
     """The agent says that it's done. Look at everything once more, and hold it up once if something is there."""
+    import row
     import slop
-    data, points, files, strict, grown, risky = memory.data, [], 0, False, {}, {}
+    data, points, files, strict, grown = memory.data, [], 0, False, {}
     cwd = event.get("cwd") or os.getcwd()
-    here = root_of(cwd) if root_of(cwd) == root_of(os.environ.get("CLAUDE_PROJECT_DIR") or cwd) else ""  # the shell went elsewhere: then each project is named
+    data["asks"] = (event.get("last_assistant_message") or "").rstrip(" *_\n").endswith("?")  # then it hasn't answered yet
+    data["here"] = root_of(cwd) if root_of(cwd) == root_of(os.environ.get("CLAUDE_PROJECT_DIR") or cwd) else ""  # the shell went elsewhere: then each project is named
     all_ = {root: gather(event, memory, root) for root in list(data["roots"])}
     for root, (changes, found) in all_.items():
         points += [(key(p, root, (changes.get(p.name) or ("", ""))[1]), p, root) for p in found]
         files += len(changes)
-        grown[root] = {n: tuple(map(len, slop.fresh(old or "", new or ""))) for n, (old, new) in changes.items()}
-        risky[root] = risks(changes, grown[root])
+        grown[root] = {n: row.size(old, new) for n, (old, new) in changes.items()}
         strict |= data["roots"][root]["level"] == "strict"
     heavy = [x for x in points if slop.KINDS[x[1].kind][0]]
     lines = sum(new for each in grown.values() for new, _ in each.values())
-    steps = lambda left: next_steps(data, left, {root: changes for root, (changes, _) in all_.items()}, grown, risky, here)  # noqa: E731
+    changed_ = {root: changes for root, (changes, _) in all_.items()}
     if event.get("status") not in (None, "completed"):  # the user stopped it, or it broke
         return None
     if event.get("stop_hook_active") or data["held_up"] and "loop_count" in event:  # it was held up once, and that is enough
-        return settle(memory, heavy, (), steps(heavy))  # also what came after that: the agent won't hear of it any more, so the user does
+        return settle(memory, heavy, (), changed_, grown)  # also what came after that: the agent won't hear of it any more, so the user does
     raised = heavy + [x for x in points if x not in heavy and x[0] not in data["told"]]
     strict = strict and any(x != PRESSED for x in data["asked"]) and (lines >= 30 or files >= 3)
     if not raised and not strict:
-        return settle(memory, [], set().union(*risky.values()), steps([]))
+        return settle(memory, [], set().union(*(risky(memory, root, changes, grown[root]) for root, changes in changed_.items())), changed_, grown)
     data["held_up"], data["told"] = True, [*data["told"], *(k for k, _, _ in raised)][-2000:]
+    for root in all_:
+        note(data, root, [p for _, p, r in raised if r == root and p.kind != "claim"])
     say = [f"{OPENING} what changed since the request ({files} file{'s' * (files != 1)}, {lines} new lines). Before you finish:"]
     for root in dict.fromkeys(root for _, _, root in raised):
         say += [f"In {root}:"] * (len(all_) > 1) + [slop.shown([p for _, p, r in raised if r == root])]
     if strict:
-        say.append("Go back to what was asked, and hold the change against it. Is every part of it there, is each rule kept, and is anything in the change that nobody asked for?\n" + "\n".join("> " + x for x in "\n".join(data["asked"])[-2500:].split("\n")))
+        say.append("Go back to what was asked, and hold the change against it. Is every part of it there, is each rule kept, and is anything in the change that nobody asked for?\n" + "\n".join("> " + x for x in "\n".join(x for x in data["asked"] if x != PRESSED)[-2500:].split("\n")))
     say.append("Put right what is true. What is right as it stands stays: tell the user in one line why. Then finish. You are held up only once.")
     return {"decision": "block", "reason": "\n".join(say)[:9500]}
 
 
-def unproven(repo, files, ran, said):
+def of_code(files):
+    """The files of code among them in which more than a comment changed."""
+    import look
+    import slop
+    bare = lambda text, n: "".join(slop.blank(text or "", n, "c").split())  # noqa: E731
+    return [n for n, (old, text) in files.items() if Path(n).suffix.lower() in look.CODE and bare(old, n) != bare(text, n)]
+
+
+def has_tests(repo):
+    import look
+    return any(look.TEST.search(n) for n in repo.git("ls-files", "-z", "--cached", "--others", "--exclude-standard").split("\0") if Path(n).suffix.lower() in look.CODE)
+
+
+def unproven(repo, root, files, data, said):
     """What the agent says about its checks, beside what was really run after the last change."""
+    import checks
     import facts
     import look
     import slop
-    bare = lambda text, n: "".join(slop.blank(text or "", n, "c").split())  # noqa: E731 # a comment needs no test
-    code = [n for n, (old, text) in files.items() if text is not None and Path(n).suffix.lower() in look.CODE and bare(old, n) != bare(text, n)]
+    code = [n for n in of_code(files) if files[n][1] is not None]
     if not code:
         return []
     last = max(code, key=lambda n: os.path.getmtime(str(repo.root / n)))
-    since = [x for x in ran if x["when"] >= os.path.getmtime(str(repo.root / last))]
-    claim = facts.said(said)
+    since = [x for x in data["ran"] if x["when"] >= os.path.getmtime(str(repo.root / last)) and root in x.get("roots", [root])]
+    claim, failed = facts.said(said), checks.labels(checks.state(data["runs"], root, bool)["failed"])
     if since and since[-1]["good"]:
-        return []
-    if since:
+        what = f"`{look.clean(failed[-1], 80)}` failed, and nothing that covers it has passed since" if claim and failed else ""
+    elif since:
         what = f"the last run after the change failed: `{look.clean(since[-1]['what'], 80)}`" if claim else ""
     elif claim:
         what = f"you say `{look.clean(claim[0][1], 80)}`, and nothing was run since this file was changed"
     else:
-        tests = any(look.TEST.search(n) for n in repo.git("ls-files", "-z", "--cached", "--others", "--exclude-standard").split("\0") if Path(n).suffix.lower() in look.CODE)
-        what = "the project has tests, and nothing was run since this file was changed" if tests else ""
+        what = "the project has tests, and nothing was run since this file was changed" if has_tests(repo) else ""
     own = own_checks(repo) if what else []
     if own:
         what += f". Its own checks: {', '.join(f'`{x}`' for x in own)}"
@@ -497,32 +611,16 @@ def mark(text):
     return "" if text is None else hashlib.sha256(text.encode("utf-8", "replace")).hexdigest()[:16]
 
 
-def now(root, name):
-    """The mark of a file as it is at this moment."""
-    import slop
-    return mark(slop.read(Folder(root), name) if Path(root, name).is_file() else None)
-
-
-def undone(root, step):
-    """Every file is as it was before, and no commit, branch or stash holds the change."""
-    import guard
-    return all(now(root, n) == was for n, was in step["was"].items()) and not guard.ask(root, "log", "--all", "-1", "--format=%h", f"--since=@{int(step['when']) + 1}")
-
-
-def looked_at(root, command, names):
-    """Did a reader get these files as they are now, or was their behaviour compared? The review and the proof keep books about that, and what a command says of itself proves nothing."""
-    import watchdawg
-    run = Path(root, ".watchdawg/run")
-    changed_ = max((os.path.getmtime(str(Path(root, n))) for n in names if Path(root, n).is_file()), default=0)
-    with contextlib.suppress(OSError, ValueError, KeyError):  # books that are missing or broken prove nothing either
-        if command == "watchdawg:review":
-            books = watchdawg.Repo.load(SimpleNamespace(run=run))
-            return bool(books and books["tasks"]) and {f["path"] for f in books["files"]}.issuperset(names) and (run / "change.diff").stat().st_mtime >= changed_
-        for row in (run / "receipts.jsonl").read_text("utf-8").splitlines()[-20:]:
-            said = json.loads(row)
-            if said["asked"] == "same" and said["verdict"] in ("SAME", "DIFFERENT") and datetime.fromisoformat(said["when"]).timestamp() >= int(changed_):
-                return True
-    return False
+def risky(memory, root, files, grown):
+    """The kinds of sensitive code in this change that nobody has reviewed."""
+    kinds = risks(files, grown)
+    if kinds and Path(root, ".watchdawg/run/scope.json").is_file():
+        import row
+        with contextlib.suppress(subprocess.TimeoutExpired, OSError, SystemExit):
+            repo = project(memory, root)
+            kinds = risks(files, row.new(row.nobody_read(memory, repo, root, files, grown), grown))
+            repo.release()
+    return kinds
 
 
 def tidying(asked):
@@ -535,122 +633,48 @@ def tidying(asked):
     return False
 
 
-def count(n, what):
-    return f"{n} {what}{'s' * (n != 1)}"
-
-
-def alone(root, name):
-    """The points that this file shows by itself, without the change: {(kind, line): the numbers of such lines}."""
-    import slop
-    text, out = slop.read(Folder(root), name), {}
-    rows = text.split("\n")
-    for p in slop.points(name, text, "", ready(settings(Folder(root), None)[1]), set(range(1, len(rows) + 1))):
-        out.setdefault((p.kind, mark(rows[p.line - 1].strip())), []).append(p.line)
-    return out
-
-
-def still(points, touched):
-    """The points of an earlier turn that are there now, each with the line where it is now."""
-    out, files = [], {}
-    for p in points:
-        files.setdefault((p["root"], p["name"]), []).append(p)
-    for (root, name), here in files.items():
-        if root not in touched and now(root, name) == here[0]["mark"]:
-            out += here
-            continue
-        found = alone(root, name)
-        for what in dict.fromkeys((p["kind"], p["row"]) for p in here):
-            same, lines = [p for p in here if (p["kind"], p["row"]) == what], found.get(what, [])
-            # A fault that shows only beside other files may have been put right there, and nobody can tell. The others are as many as didn't go away
-            left = len(same) - max(0, same[0]["there"] - len(lines)) if same[0]["there"] else 0
-            near = sorted(lines, key=lambda n, same=same: min(abs(n - p["line"]) for p in same))[:max(0, left)]
-            out += [dict(p, line=n, mark=now(root, name), there=len(lines)) for p, n in zip(same, sorted(near))]
-    return out
-
-
-def point(p, root):
-    import slop
-    row = (slop.read(Folder(root), p.name).split("\n") + [""] * p.line)[p.line - 1].strip()
-    return {"root": root, "name": p.name, "line": p.line, "kind": p.kind, "mark": now(root, p.name), "row": mark(row), "there": len(alone(root, p.name).get((p.kind, mark(row)), []))}
-
-
-def to_fix(points, unrun, here):
-    """The step for what is left: the points, and the projects in which no check has passed, with the files that changed there."""
-    import look
-    import slop
-    where = lambda root, name="": look.clean(name if root == here and name else os.path.join(root, name) if name else root, 4096)  # noqa: E731
-    short = lambda root, name: look.clean(Path(name).name if root == here else f"{Path(root).name}/{Path(name).name}", 60)  # noqa: E731
-    left = {"points": points, "unrun": unrun}
-    checks = "project's own checks" if list(unrun) == [here] else "projects' own checks, in " + " and ".join(where(root) for root in unrun) + ","
-    if not points:
-        there = "" if list(unrun) == [here] else " in " + " and ".join(look.clean(Path(root).name, 40) for root in unrun)
-        return dict(left, text=f"{count(sum(len(x['was']) for x in unrun.values()), 'file')} changed{there}, and no check has passed since", button="Run checks",
-                    prompt=f"Run {'the' if there else 'this'} {checks} on the code as it is now, and tell me what they say. If one fails, find the cause and put it right.") if unrun else None
-    files = list(dict.fromkeys((p["root"], p["name"]) for p in points))
-    # Only places and our own words, nothing out of the code: this is sent as if the user had said it
-    todo = [f"- {where(p['root'], p['name'])}:{p['line']}: {slop.KINDS[p['kind']][2]}" for p in points[:MOST_POINTS]] + [f"- and {len(points) - MOST_POINTS} more in {'these files' if len(files) > 1 else 'this file'}"] * (len(points) > MOST_POINTS)
-    return dict(left, text=f"{count(len(points), 'point')} left in {short(*files[0])}" + (f" and {count(len(files) - 1, 'more file')}" if len(files) > 1 else ""), button="Fix",
-                prompt="Watchdawg still finds something in these places. Put right what is a fault, and tell me in one line why the rest may stay.\n" + "\n".join(todo) + (f"\nThen run the {checks.rstrip(',')}: none has passed since the last change." if unrun else ""))
-
-
-def passed(ran, root):
-    """Checks ran in this project, and the last run of each one was good."""
-    last = {A_CHECK.search(x["what"])[0]: x["good"] for x in ran if x.get("root") == root and A_CHECK.search(x["what"])}
-    return bool(last) and all(last.values())
-
-
-def next_steps(data, left, changes, grown, risky, here):
-    """What is worth doing now, the most urgent first, for the row above the prompt (hooks/row): what it says, its button, and what that starts.
-    The row shows one at a time. A review or a proof that had to wait comes after the next request, and each is offered once.
-    changes: {project: {file: (before, now)}}, grown: {project: {file: (new lines, lines that went away)}}, risky: {project: kinds}, here: the project where a button starts."""
-    import look
-    # A row is still here at the end of a turn only if the user said nothing since: the program began that turn (on_prompt)
-    waiting = [x for x in [data["row"], *data["later"]] if x]
-    on = lambda root: settings(Folder(root), None)[0] != "off"  # noqa: E731
-    points = [point(p, root) for _, p, root in left if p.kind != "claim"]
-    known = {(p["root"], p["name"], p["line"], p["kind"]) for p in points}
-    points += [p for p in still([p for x in waiting for p in x.get("points", []) if on(p["root"])], {root for root in changes if changes[root]}) if (p["root"], p["name"], p["line"], p["kind"]) not in known]
-    about = {root: {"root": root, "was": {n: mark(old) for n, (old, _) in files.items()}, "when": data["roots"][root]["when"]} for root, files in changes.items()}
-    older = lambda new, old: dict(new, was=dict(new["was"], **old["was"]), when=min(new["when"], old["when"]))  # noqa: E731 # as it was before the first of both
-    unrun = {root: x for w in waiting for root, x in w.get("unrun", {}).items() if on(root) and not passed(data["ran"], root)}
-    unrun.update({root: older(about[root], unrun[root]) if root in unrun else about[root] for root in {root for _, p, root in left if p.kind == "claim"} | {root for root in unrun if changes.get(root)}})
-    steps = {(x["command"], x["root"]): x for x in waiting if "was" in x and on(x["root"])}
-    for root, files in changes.items():
-        code = [n for n in files if Path(n).suffix.lower() in look.CODE]
-        lines, new = sum(n for n, _ in grown[root].values()), []
-        if risky[root] or code and (lines >= BIG_LINES or len(files) >= BIG_FILES):
-            new.append(dict(about[root], button="Review", command="watchdawg:review", kinds=sorted(risky[root]), lines=lines))
-        if sum(sum(grown[root][n]) for n in code) >= 20 and tidying(data["asked"]):
-            new.append(dict(about[root], button="Prove", command="watchdawg:prove"))
-        for x in new:
-            old = steps.get((x["command"], root))
-            steps[x["command"], root] = dict(older(x, old), kinds=sorted({*x.get("kinds", []), *old.get("kinds", [])}), lines=x.get("lines", 0) + old.get("lines", 0)) if old else x
-    steps = [x for x in steps.values() if not undone(x["root"], x) and not looked_at(x["root"], x["command"], [n for n in x["was"] if Path(n).suffix.lower() not in TEXTS])]
-    steps.sort(key=lambda x: x["button"] != "Review")
-    for x in steps:  # the button starts where the session is, and that may be another project
-        says = "Cleaned up, but not compared with how it worked before" if x["button"] == "Prove" else f"This change touches {' and '.join(x['kinds'])}" if x["kinds"] else f"{count(x['lines'], 'new line')} in {count(len(x['was']), 'file')}"
-        x["text"], x["args"] = (says, "") if x["root"] == here else (f"{says}, in {look.clean(Path(x['root']).name, 40)}", f"the last change of the project in {look.clean(x['root'], 4096)}. Work in that folder.")
-    fix = to_fix(points, {root: x for root, x in unrun.items() if not undone(root, x)}, here)
-    return [fix] * bool(fix) + steps
-
-
 def on_row(event, memory):
-    """hooks/row asks what to show, once at the end of a turn."""
-    row = memory.data["row"]
-    return row and {k: row[k] for k in ("text", "button", "prompt", "command", "args") if row.get(k)}
+    """hooks/row asks what to show: at the start, after each turn, and when one of its own buttons was pressed. `do` is that button, and `root` the project it belongs to."""
+    import row
+    data, do, root = memory.data, event.get("do"), event.get("root")
+    data["drawn"] = bool(event.get("drawn"))
+    if do in LEVELS:
+        relevel(memory, do, event.get("cwd") or os.getcwd())
+    elif do == "fresh" and root in data["since"]:
+        for name in ("named", "stay", "cleaned", "read"):
+            data[name].pop(root, None)
+        data["runs"] = [x for x in data["runs"] if all(c["root"] != root for c in x["checks"])]
+        repo = project(memory, root)
+        begin(data, repo, root)
+        repo.release()
+    elif do in ("hide", "show"):
+        data["hidden"] = do == "hide"
+    if event.get("ended") not in (None, "answer"):
+        data["answering"] = None  # it was stopped, so it explained nothing
+    return row.board(event, memory)
 
 
-def on_hide(event, memory):
-    memory.data["row"] = None
+def relevel(memory, level, cwd):
+    """How closely to look from now on, in this session, also when the agent is in the middle of its work. The project's own level is no choice of the user's."""
+    data, here = memory.data, root_of(cwd)
+    data["level"] = "" if level == held_to(data, here, [*settings(Folder(here or cwd), None)[:2], False])[0] else level
+    for root, kept in data["roots"].items():
+        repo = project(memory, root)
+        kept["level"] = data["level"] or held_to(data, root, [*settings(repo, None)[:2], False])[0]
+        if kept["level"] != "off":
+            kept["tree"] = kept["tree"] or repo.tree()
+            if root not in data["since"]:
+                begin(data, repo, root, kept["tree"])
+        repo.release()
 
 
-def settle(memory, left, risky, steps):
+def settle(memory, left, risky, changes, grown):
     """The work ends here. The user hears what is still there, and the next request begins from what lies in the folder then."""
     data, said = memory.data, []
     if left:
         said.append("Watchdawg: the agent is done, and this is still there. " + "; ".join(f"{p.name}:{p.line} {p.what}" for _, p, _ in left[:4]) + (f"; and {len(left) - 4} more" if len(left) > 4 else ""))
     new = sorted(set(risky) - set(data["warned"]))
-    if new:
+    if new and (data["hidden"] or not data["drawn"]):  # else the row says so
         said.append(f"Watchdawg: this change touches {' and '.join(new)}. Before you merge it, /watchdawg:review reads every line.")
         data["warned"] += new
     slow = [x for x in data["slow"] if x not in data["warned"]]
@@ -666,10 +690,10 @@ def settle(memory, left, risky, steps):
     if odd:
         said.append("Watchdawg: " + odd[0])
         data["warned"] = [x for x in data["warned"] if x not in odd]
-    for place in memory.folder.iterdir():
-        if place.is_dir():
-            away(place)
-    data.update(roots={}, asked=[], ran=[], edits=0, held_up=False, refused=[], row=steps[0] if steps else None, later=steps[1:])
+    if data["wish"]:  # the row asks for a proof until each of these was compared
+        for root, files in changes.items():
+            data["cleaned"][root] = sorted({*data["cleaned"].get(root, ()), *(n for n in of_code(files) if any(grown[root][n]))})
+    data.update(roots={}, asked=[], ran=[], edits=0, held_up=False, refused=[])
     return {"systemMessage": "\n".join(said)[:2000]} if said else None
 
 
@@ -691,7 +715,7 @@ def context(event, text):
     return {"hookSpecificOutput": {"hookEventName": event["hook_event_name"], "additionalContext": text[:9500]}}
 
 
-STEPS = {"SessionStart": on_start, "SubagentStart": on_start, "UserPromptSubmit": on_prompt, "PreToolUse": before, "PostToolUse": after, "PostToolUseFailure": after, "Stop": at_end, "SessionEnd": over, "Row": on_row, "Hide": on_hide}
+STEPS = {"SessionStart": on_start, "SubagentStart": on_start, "UserPromptSubmit": on_prompt, "PreToolUse": before, "PostToolUse": after, "PostToolUseFailure": after, "Stop": at_end, "SessionEnd": over, "Row": on_row}
 
 
 def by_hand(repo, args):
@@ -761,4 +785,5 @@ def broken(memory, why):
 
 
 if __name__ == "__main__":
+    sys.modules["watch"] = sys.modules["__main__"]  # row.py asks for it by this name
     sys.exit(main())

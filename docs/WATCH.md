@@ -11,7 +11,7 @@ You can turn it off, see below.
 3. **After each edit** it looks at the new lines of that file. Each point is named once.
 4. **When the agent says that it's done** it looks at everything that changed since your request, also at files that a command wrote. If something is there, the agent is held up once. It puts it right, or says why it stays.
 5. **If a fault is still there after that,** or a new one came with the repair, you get a line about it.
-6. **If there is a next step worth taking,** it waits for you in [a row above the prompt](#the-row-above-the-prompt).
+6. **How things stand** you see in [a row above the prompt](#the-row-above-the-prompt), with a button for the next step.
 
 Two more things happen on the way:
 
@@ -24,30 +24,51 @@ A step takes about a twentieth of a second, the look at the end a fifth of a sec
 
 ## The row above the prompt
 
-The watching needs nobody to remember it. A review or a proof does. So after a change Claude Code shows one line, with a
-button for the next step:
+The watching needs nobody to remember it. A review or a proof does. So Claude Code shows one line above the prompt: how much
+changed since the session began, how far you can trust it, and a button for the next step.
 
 ```
-Watchdawg  This change touches money  [ Review ] [ Hide ]
+Watchdawg  +56 −2 in 1 file  ✗ 1 point  ○ not checked  ○ money: 0 of 58 lines read  ○ not compared  [ Fix ] [ Details ]
 ```
 
-| It says | When | The button |
-|---|---|---|
-| 1 point left in pay.py | the agent was held up, and a fault is still there | **Fix** asks the agent to put it right, or to say why it stays. It names the places, 30 at most |
-| 3 files changed, and no check has passed since | the project has tests, or the agent said that they pass | **Run checks** |
-| This change touches money | 20 new lines or more in files for sign-in, money, private data, a database and the like. Texts don't count | **Review** starts `/watchdawg:review` |
-| 412 new lines in 9 files | 300 new lines or ten files | **Review** |
-| Cleaned up, but not compared with how it worked before | you asked for a clean-up, and 20 lines of code or more came or went | **Prove** starts `/watchdawg:prove` |
+**Details** opens the whole list:
 
-It shows one step at a time, the most urgent first, and a review or a proof that had to wait comes after the next request.
-Each is offered once: it goes when you press **Hide** or ask for something else. It also goes when it was done, or when its
-change was undone. If the change lies in another project than your session, the row names it ("This change touches
-money, in shop"). With nothing to do there is no row, and nothing starts before you press.
+```
+Watchdawg  Since 08:39: +53 −2 in 1 file. It touches money  [ Less ]
+✓ Points     Nothing that has to be put right
+✓ Checks     `test_billing.py` passed after the last change
+○ Review     0 of 55 changed lines read by a reviewer. Unread lines touch money  [ Review ]
+○ Behaviour  Cleaned up, but not compared with how it worked before  [ Prove ]
+14 things pointed out to the agent, 1 put right
+Look closely [ off ] [ on ] [ strict ]  [ Improve ] [ Copy ] [ Start fresh ] [ Hide ]
+```
+
+| Line | ✓ | ✗ or ○ | Its button |
+|---|---|---|---|
+| **Points** | nothing is left that has to be put right | a fault is there that Watchdawg named | **Fix** asks the agent to put it right, or to say why it stays. It names the places, 30 at most. What it leaves with an answer is settled, until that line changes |
+| **Checks** | the project's own checks passed after the last change, a test among them if the project has any | ✗ one failed, and nothing that covers it has passed since. ○ none ran, the code has changed since, or the result couldn't be seen, as with `pytest \| head` | **Run checks** |
+| **Review** | a reader of `/watchdawg:review` saw every changed line | ○ 20 or more unread lines touch sign-in, money, private data, a database or the like, or there are 300 unread ones or ten files | **Review** |
+| **Behaviour** | `/watchdawg:prove` compared old and new, and they work the same | ○ you asked for a clean-up of 20 lines or more, and nobody has compared it, or it works differently | **Prove** |
+
+A line with a dot needs no step now. **Leave as is** settles a line yourself, whatever it says: a fault that may stay, a check that
+failed for another reason, a difference that was meant. The row suggests the first step that is open, and you can take any other in the details.
+
+It works all of this out anew after each turn, from how the project was when the session began and how it is now. So a line
+is counted once, what was undone is gone, and a fault stays until it's put right or settled. What `git pull` or a merge brings from
+others, out of commits older than your session, isn't counted. A check that runs in the background shows no result here.
+
+- **Look closely** changes how closely Watchdawg looks, in this session only, and at once.
+- **Copy** takes the list of the project you're looking at along, for your pull request.
+- **Start fresh** counts from now on in that project, for instance after you merged.
+- **Hide** puts the row away for this session. `/watchdawg-row` brings it back.
+- If you work in several projects at once, each has its own list, and a button says which project it means.
+
+While the agent works, the row says so and has no button that starts anything. Nothing starts before you press.
 
 What a button sends is not taken for words of yours: it allows no command that you would be asked about.
 
 It's there in Claude Code only. We tried it in the terminal, with version 2.1.353. In the desktop app nobody has looked at it yet.
-To turn it off, use the plugin's setting `row`.
+To turn it off for good, use the plugin's setting `row`.
 
 ## Before a command that can't be taken back
 
@@ -78,7 +99,7 @@ is only a rule, and a rule can be forgotten.
 | **Hides problems** | Errors caught and dropped, checks switched off without a reason. Compiler, linter, coverage and pipeline asked for less than before | An error that is caught and told to the wrong person |
 | **Fakes proof** | Tests that check nothing, compare the code with itself, only meet their own mock or repeat the formula. Checks that got weaker. Code that acts differently under test, or knows the answer to one. "Tests pass" without a run after the last change | A test that is right and beside the point |
 | **Is risky** | Keys in a file, commands, queries and pages put together from text, passwords with a fast hash, package names that are almost a known one, certificates that aren't checked, `eval`, guessable secrets, callers that a change left behind | Everything else about safety, speed and timing. `/watchdawg:review` reads for that |
-| **Comes from how you work** | You're told when a change touches sign-in, money, a database or the like, so that you have it reviewed | Vague requests, long sessions, code that nobody understood |
+| **Comes from how you work** | You see when a change touches sign-in, money, a database or the like, so that you have it reviewed | Vague requests, long sessions, code that nobody understood |
 
 It knows Python best, then JavaScript and TypeScript, then Go, Rust, Java, C#, PHP and Ruby, and a little of Kotlin and
 Swift. It needs a project with git. Elsewhere only the rules hold, and you're told so once. In a project with more than
@@ -114,13 +135,14 @@ same cases. The whole way was tried in Claude Code with a scripted agent. If it'
 ## Settings
 
 For you, in all projects: the plugin's settings `watch` and `row`, in `/plugin`.
+For one session: the buttons behind **Look closely**, in the row's details.
 For one project: a line in `.watchdawg/RULES.md`, which you can commit.
 
 | | |
 |---|---|
 | `Watch: on` | As described. This is how it begins |
 | `Watch: strict` | After every bigger change (30 lines, or three files) the agent also has to hold it against your request |
-| `Watch: off` | Neither rules nor looks. If one of the two places says `off`, it's off |
+| `Watch: off` | Neither rules nor looks. If one of the two places says `off`, it's off, unless you pressed another button in the row |
 | `Ask: off` | No question before a command that can't be taken back. Only in the project's file |
 
 Rules of the project stand in the same file, one in a line:
@@ -132,7 +154,8 @@ Rules of the project stand in the same file, one in a line:
 
 The pattern is a [Python regular expression](https://docs.python.org/3/library/re.html), the places are written like
 in `.gitignore`, and what stands behind the colon is what the agent is told. The file is read when the work on a
-request begins, so an agent can't loosen it on the way. If one tries, you hear about it.
+request begins, so an agent can't loosen it on the way. If one tries, you hear about it. What it loosened
+holds only once you ask for it yourself, for instance with "turn off watchdawg" or "drop that rule".
 
 ## Codex and Cursor
 

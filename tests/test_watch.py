@@ -128,8 +128,7 @@ class Watching(Session):
         self.assertEqual(self.git("status", "--porcelain").split(), ["??", "pay.py"])
         self.assertEqual(self.git("stash", "list"), "")
         self.stop(again=True)
-        self.assertEqual([p for p in self.temp.glob("watchdawg-*/*/*") if p.is_dir() and p.parent.name != "python"], [])
-        self.hook("SessionEnd")
+        self.hook("SessionEnd")  # until then the row above the prompt compares with how the session began
         self.assertEqual([p.name for p in next(self.temp.glob("watchdawg-*")).iterdir() if p.name != "python"], [])
 
     @unittest.skipIf(os.name == "nt", "Windows has no such rights")
