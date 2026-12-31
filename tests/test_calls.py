@@ -85,6 +85,21 @@ class Pairs(unittest.TestCase):
                    ("a.ts", "f(go().catch(() => null), b()); // sort the rows by name\n", "f(go().catch(() => null)); // without a network, the page shows what it had\n"),
                    ("a.ts", "go().catch(() => null).then(sort); // sort the rows by name\n", "const x = go().catch(() => null) || {}; // without a network, the page shows what it had\n"),
                    ("a.ts", "try { go(); } catch {} b(); // sort the rows by name\n", "go().catch(() => null) /* the file may be gone already */;\n"),
+                   ("a.ts", "go().catch(() => null) /* x */; sort(rows, byName, again);\n", "const a = (await load().catch(() => null))?.data // offline there is nothing to show yet\n"),
+                   ("a.ts", "isNew ? go().catch(() => null) : other; // sort the rows by name\n", "const f = async () => { await x().catch(() => null) } // offline there is nothing to show yet\n"),
+                   ("a.ts", "go().catch(() => null); /* x */ b(); // sort the rows by name\n", "const a = await load().catch(() => null) ?? getOld() // offline there is nothing new to show\n"),
+                   ("a.ts", "go().catch(() => null) // end of the load function\n", "go().catch(() => null) // end users can do nothing about it\n"),
+                   ("a.ts", "go().catch(() => null) // end if it is new\n", "go().catch(() => null).finally(done) // offline there is nothing to show yet\n"),
+                   ("a.tsx", "const x = <A b={go().catch(() => null)} c={sort(rows)} /> // sort the rows by name\n", "const x = <A b={go().catch(() => null)} /> // offline there is nothing to show yet\n"),
+                   ("a.ts", "go().catch(() => null) ?? sort(rows, byName) // sort the rows by name\n", "const a = (await load().catch(() => null)) as User | null // offline there is nothing to show yet\n"),
+                   ("a.ts", "go().catch(() => null).finally(sort) // sort the rows by name\n", "const a = (await load().catch(() => null))?.data.map(f) // offline there is nothing to show yet\n"),
+                   ("a.ts", "go().catch(() => null) // end loadRows for the table\n", "go().catch(() => null) // end of life for this server, so nothing answers any more\n"),
+                   ("a.ts", "try { go() } catch {} finally { stop() } // stop the clock\n", "try { go() } catch {} finally { stop() } // offline there is nothing to show yet\n"),
+                   ("a.ts", "if (isNew) { go().catch(() => null) } // only when the user is new\n", "function f() { try { go() } catch {} } // offline there is nothing to show yet\n"),
+                   ("a.ts", "go().catch(() => null); sort(rows) // offline there is nothing to show yet\n", "useEffect(() => { load().catch(() => null) }, []) // offline there is nothing to show yet\n"),
+                   *(("a.ts", "go().catch(() => null)\n", f"{code} // offline there is nothing to show yet\n") for code in
+                     ("const a = (await load().catch(() => null))!.data", "const a = (await load().catch(() => null))?.[0]", "const a = (await load().catch(() => null)) === null", "const a = await load().catch(() => null) ?? 'none yet'", "const a = await load().catch(() => null) ?? getOld(id(), 2)",
+                      "await Promise.all([a().catch(() => null), b().catch(() => null)])", "if (!(await load().catch(() => null))) return", "const a = await load().catch(() => null) ?? { items: [] }", "const a = (await load().catch(() => null))[0]", "const f = () => { try { go() } catch {} }")),
                    ("a.ts", "const x = go().catch(() => DEFAULTS);\n", "// without a network, the page shows what it had before\nconst x = go().catch((e) => show(e));\n"))
 
     def test_checks_that_are_switched_off_without_a_reason(self):

@@ -856,6 +856,11 @@ def same(repo, args):
         plain = {s: r[0] for s, r in runs.items()}
         record = {"asked": "same", "old": old, "new": new, "exit": [plain["old"].code, plain["new"].code]}
 
+        def reached(names):
+            """For the row above the prompt: the files that this result is about, as they were and as they are now."""
+            was, now = repo.ids(old, names), repo.ids(new, names)
+            record["files"] = {n: [was.get(n, ""), now.get(n, "")] for n in names}
+
         def answer(word, code, *lines):
             say(word, args.run_, plain["old"].seconds)
             for line in lines:
@@ -867,8 +872,10 @@ def same(repo, args):
             return answer("CAN'T TELL", 2, judge.unsteady())
         apart = judge.verdict()
         if apart:
+            reached(repo.names(old, new))
             return answer("DIFFERENT", 1, *apart)
         if only_remarks(repo, old, new):
+            reached(repo.names(old, new))
             return answer("SAME", 0, "Only remarks, blank lines and documents differ between the versions.")
         parts, _ = changed(repo, old, new, args.keep, bench.notes)
         texts = {(s, n): (x[i] or "").split("\n") for n, x in parts.items() for i, s in enumerate(("old", "new"))}
@@ -880,6 +887,7 @@ def same(repo, args):
         if caught and not all(judge.same(bench.run(s), strict=True) for s in plain):
             return answer("CAN'T TELL", 2, "Both versions gave the same at first, but by now the command gives something else without any fault. It seems to leave something behind outside of the copies, so nobody can say what it notices.")
         record.update(noticed=len(caught), quiet=[str(b) for b in quiet])
+        reached({b.name for b in caught})  # of a file in which it noticed no fault it says nothing
         failed = [f"NOTE  the command fails in both versions, exit code {plain['old'].code}: " + " / ".join(x for x in plain["old"].lines if x)[-240:]] if plain["old"].code else []
         if not caught and not quiet:
             why = "no time was left to try whether it would notice a fault (--minutes)" if found else "there is nothing in the changed lines that could be broken in a small way, so nobody can say whether this command reaches them"

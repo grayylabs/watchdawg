@@ -16,7 +16,7 @@
     "row": {
       "type": "boolean",
       "title": "Row above the prompt",
-      "description": "After a change, one line above the prompt with the next step worth taking, and a button for it. Only when there is one",
+      "description": "One line above the prompt: what changed in this session, whether it was checked, reviewed and compared, and a button for the next step",
       "default": true
     }
   },

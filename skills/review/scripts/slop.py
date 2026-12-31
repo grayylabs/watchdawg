@@ -306,12 +306,26 @@ def checks(test, functions, seen=()):
     return False
 
 
-def reasoned(text, code, plain, at, between=""):
-    """A comment at the end of this line gives the reason. Not one inside a string, nor one that belongs to something else on the line. between: what may stand before it."""
+def reasoned(text, code, plain, at):
+    """A remark at the end of this line gives the reason. Not one inside a string, and not one about something else that stands on the line."""
     stop = text.find("\n", at) if "\n" in text[at:] else len(text)
-    m = re.search(r"//|/\*", plain[at:stop])
-    said = text[at + m.start():stop] if m else ""
-    return bool(m and re.fullmatch(rf"({between}|[\s;,)\]])*", code[at:at + m.start()]) and explained(said, [], 0)) and not re.match(r"\W*end\b", said, re.I)
+    asked = re.findall(r"\b(?:if|while)\s*\((.*?)\)\s*\{", code[code.rfind("\n", 0, at) + 1:at])
+    for m in re.finditer(r"//.*|/\*.*?(\*/|$)", plain[at:stop]):
+        said, between = text[at + m.start():at + m.end()], code[at:at + m.start()]
+        if not same_statement("}" * (code[at - 1] == "}") + between):
+            return False
+        words, others = {x for x in parts(said) if len(x) > 2}, {x for x in parts(between + " " + " ".join(asked)) if len(x) > 2} - {"null", "undefined", "catch", "data"}
+        if explained(said, [], 0) and not words & others and not (re.match(r"\W*end\b", said, re.I) and len(said.split()) < 8 and "," not in said):
+            return True
+    return False
+
+
+def same_statement(between):
+    """Does what stands between a dropped error and a remark still belong to it? What comes after a semicolon, a comma or the colon of a condition doesn't."""
+    while between != (shorter := re.sub(r"\([^()]*\)|\[[^\[\]]*\]|\{[^{}]*\}", "", between)):
+        between = shorter
+    between = re.sub(r"\bfinally\b", "", between)
+    return not re.search(r";\s*[^\s;)\]}]|,\s*(?![^,]*\.catch\b)[^\s,;)\]}]|(?<!\?):(?!\s*(null|undefined|false|true|''|\"\")?\s*[;,)\]}]*\s*$)|}\s*[\w(]", between)
 
 
 def braces(name, text, came, test, say):
@@ -322,7 +336,7 @@ def braces(name, text, came, test, say):
         if inside(m.start(), m.end()) and not asks and not reasoned(text, code, plain, m.end()):
             say("swallowed", line(m.start()), "every error is caught here, and nobody hears of it")
     for m in re.finditer(r"\.catch\(\s*(?:\(?\w*\)?\s*=>\s*(?:\{\s*(?:return\b[^;{}]{0,12};?)?\s*\}|null|undefined|false|\[\s*\]|\(\{\s*\}\)|\"\"|(?:[A-Z_\d]*(?:DEFAULT|FALLBACK|EMPTY|INITIAL)[A-Z_\d]*|(?:default|fallback|empty|initial)(?:[A-Z]\w*)?))|noop)\s*\)", code):
-        if inside(m.start(), m.end()) and not reasoned(text, code, plain, m.end(), r"(\?\?|\|\||:)\s*([\w.'\"-]+|\{\s*\}|\[\s*\])"):
+        if inside(m.start(), m.end()) and not reasoned(text, code, plain, m.end()):
             say("swallowed", line(m.start()), "the error of this promise is dropped, and nobody hears of it")
     if test and re.search(SCRIPTS, name):
         cheat.scripts(name, text, came, say)

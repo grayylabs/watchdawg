@@ -43,13 +43,15 @@ It lives in `skills/review/scripts/`:
 | `calls.py` | calls that can't work, errors that are dropped, answers that are made up |
 | `popular.py` | names of well-known packages, to notice one that is almost the same |
 | `watch.py` | called by the hooks in `hooks/` while an agent writes |
+| `row.py` | what the row above the prompt says |
+| `checks.py` | which commands are checks, what they cover, and what is known after them |
 | `guard.py` | commands before which the user is asked |
 | `hosts.py` | turns what Codex and Cursor say into the words of Claude Code, and back |
 
 One thing isn't Python: `hooks/row/register.tsx` draws the row above the prompt, because Claude Code takes only that.
-What the row says is worked out in `watch.py`. After a change there, also run `claude plugin test .`, which our
+What the row says is worked out in `row.py`. After a change to either, also run `claude plugin test .`, which our
 pipeline can't do. Claude Code may put a `tsconfig.json` and `.claude-plugin/types/` beside it. They aren't ours.
 
 It has to keep working with nothing but Python 3.9 and git. It must not send anything anywhere, and only
-`prove` and `run` may run the project's code. Run the tests with `./tests/all.sh`. A bug fix needs a test
+`prove` and `run` may run the project's code. Run the tests with `./tests/all.sh`: it leaves out those of the row's drawing. A bug fix needs a test
 that fails without it.

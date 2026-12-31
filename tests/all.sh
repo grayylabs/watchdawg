@@ -1,5 +1,5 @@
 #!/bin/sh
-# All tests, each in a process of its own and eight at a time. A few seconds.
+# All tests in Python, each in a process of its own and eight at a time. How the row is drawn is left out: claude plugin test .
 cd "$(dirname "$0")/.." || exit 1
 out=$(mktemp -d)
 PYTHON=${PYTHON:-python3}

@@ -1,8 +1,25 @@
-/** What the row says, as watch.py worked it out: its button starts a command, or sends a prompt. */
-export type Row = { text: string; button: string; prompt?: string; command?: string; args?: string }
+/** What a button starts: a command of Watchdawg, or a request in our words. */
+export type Step = { button?: string; prompt?: string; command?: string; args?: string }
+
+/** One line of the checklist. */
+export type Gate = Step & {
+  title: string
+  state: 'good' | 'bad' | 'open' | 'idle'
+  brief: string
+  text: string
+  lines?: string[]
+  leave?: boolean
+}
+
+/** One project in which something changed. `step` is the gate to go through next. */
+export type Project = { root: string; name: string; text: string; about: string; report: string; gates: Gate[]; step: number | null }
+
+/** All that the row shows, as row.py worked it out. */
+export type Shown = { hidden?: false; level: string; text: string; caught: string; projects: Project[]; more: Step[] }
+export type Board = Shown | { hidden: true }
 
 declare module 'claude-code' {
   interface PluginState {
-    watchdawg: { row: Row | null }
+    watchdawg: { board: Board | null; isOpen: boolean; isWorking: boolean; at: string }
   }
 }
