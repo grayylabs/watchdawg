@@ -1327,8 +1327,10 @@ class CoverAndGate(Project):
         for given, words in ((("--may-run",), "You may run this code"), ((), "Do NOT run any of this code")):
             self.watchdawg("brief", "attack", *given)
             self.assertIn(words, self.task("attack"))
-        self.assertIn("told so twice", self.task("attack"))  # a small one that was repaired belongs to what is attacked
-        self.assertNotIn("a small thing", self.task("attack"))
+        repaired, _, known = self.task("attack").partition("# Already reported or dropped")
+        self.assertIn("told so twice", repaired)  # a small one that was repaired belongs to what is attacked
+        self.assertNotIn("a small thing", repaired)
+        self.assertIn("a small thing", known)
 
     def test_after_a_repair_only_the_repair_has_to_be_read(self):
         self.read()

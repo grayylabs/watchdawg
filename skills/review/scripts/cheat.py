@@ -67,6 +67,21 @@ def remark(rows, n):
 # ---------------------------------------------------------------- tests
 
 
+def acted(test, kept, x):
+    """Whether something was done between a value that was kept and the line that looks at it: then the two are before and after. Asking the same function something else, checking and printing do nothing."""
+    until = max([x.lineno, *(y.end_lineno + 1 for y in ast.walk(test) if isinstance(y, (ast.For, ast.AsyncFor, ast.While)) and kept.end_lineno < y.lineno < x.lineno <= y.end_lineno)])  # in a loop what stands below comes before it too
+    name = lambda y: getattr(y.func, "attr", getattr(y.func, "id", ""))  # noqa: E731
+    quiet = {id(z) for y in ast.walk(test) if isinstance(y, ast.Assert) or isinstance(y, ast.Call) and name(y).startswith("assert") and not name(y).startswith("assertRaises") for z in ast.walk(y)}
+    for y in ast.walk(test):
+        if getattr(y, "lineno", 0) <= kept.end_lineno or y.lineno >= until or id(y) in quiet:
+            continue
+        if isinstance(y, ast.Call) and ast.dump(y.func) != ast.dump(getattr(kept, "func", kept)) and name(y) not in ("print", "len", "sorted"):
+            return True
+        if isinstance(y, (ast.Assign, ast.AugAssign, ast.Delete)) and any(isinstance(z, (ast.Attribute, ast.Subscript)) for z in (y.targets if not isinstance(y, ast.AugAssign) else [y.target])):
+            return True
+    return False
+
+
 def python(tree, came, say):
     """Tests that compare the code with itself, or that only ever meet their own stand-in."""
     for test in ast.walk(tree):
@@ -84,6 +99,9 @@ def python(tree, came, say):
                 found.append((x, *x.args[:2]))
         for x, a, b in found:
             if isinstance(a, ast.Name) and isinstance(b, ast.Name) or CALM.search(test.name) or x.lineno not in came:
+                continue
+            kept = [given[y.id] for y in (a, b) if isinstance(y, ast.Name) and given.get(y.id)]
+            if kept and acted(test, kept[0], x):
                 continue
             a, b = (given.get(y.id) or y if isinstance(y, ast.Name) else y for y in (a, b))
             called = getattr(a, "func", None)
@@ -146,7 +164,12 @@ def scripts(name, text, came, say):
             other = close + then.end()
             a, b = flat(real[x.end():close]), flat(real[other:slop.end(body, other - 1)])
             if re.fullmatch(r"[\w$]+", b):
-                b = next((flat(y[1]) for y in re.finditer(rf"\b(?:const|let|var)\s+{re.escape(b)}\s*(?::[^=\n]+)?=\s*([^;\n]+)", real[:x.start()])), b)
+                kept = re.search(rf"\b(?:const|let|var)\s+{re.escape(b)}\s*(?::[^=\n]+)?=\s*([^;\n]+)", real[:x.start()])
+                since = re.sub(r"(?m)^(?!.*(?:=>|\.(?:rejects|resolves)\b)).*\bexpect\(.*$", "", body[kept.end():x.start()]) if kept else ""
+                since = since.replace(re.split(r"\(", flat(kept[1]))[0] + "(", "").replace("console.log(", "") if kept else ""  # asking the same function something else does nothing
+                if re.search(r"[\w$]\(|[\w$)\]](\.\w+|\[[^\]\n]*\])\s*([-+*/]?=(?!=)|\+\+|--)", since):  # something was done in between, so the two are before and after
+                    continue
+                b = flat(kept[1]) if kept else b
             if a.rstrip(";") == b.rstrip(";") and "(" in a and not re.match(r"(await)?new\b", a):
                 say("no check", line(m.start() + x.start()), "the code is compared with itself here, so this holds whatever it does")
         own = set(re.findall(r"\b(?:const|let|var)\s+([\w$]+)\s*(?::[^=\n]+)?=\s*(?:jest|vi|sinon)\.(?:fn|stub|spy)\(", body))

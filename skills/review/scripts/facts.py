@@ -422,7 +422,7 @@ def run(repo, args):
         code = subprocess.run(call, shell=not given and not bash, cwd=str(repo.root / repo.sub)).returncode
     after = repo.tree()
     with open(str(repo.run / "receipts.jsonl"), "a", encoding="utf-8") as f:
-        f.write(json.dumps({"asked": "run", "new": after if after == before else "", "exit": [code], "run": args.run_, "seconds": round(time.time() - begun, 1), "when": datetime.datetime.now().astimezone().isoformat(timespec="seconds")}, ensure_ascii=False) + "\n")
+        f.write(json.dumps({"asked": "run", "new": after if after == before else "", "code": repo.code(after) if after == before else "", "in": repo.sub or ".", "exit": [code], "run": args.run_, "seconds": round(time.time() - begun, 1), "when": datetime.datetime.now().astimezone().isoformat(timespec="seconds")}, ensure_ascii=False) + "\n")
     print(f"watchdawg: exit code {code}, " + ("noted for the code as it is now" if after == before else "but files of the project changed during the run, so it counts for no version. Run it once more"), file=sys.stderr)
     return code
 

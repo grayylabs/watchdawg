@@ -11,9 +11,9 @@ Slop is code that looks finished and that nobody has checked. The cheapest momen
 
 ## While you write
 
-1. **Read first.** Before you change a function, look at who calls it and at how the code around it does such things. Search for what you need by what it does and by name: a helper, a component, a constant, the language's own library, an installed package. If it's there, use it. That goes for what you wrote yourself an hour ago too.
+1. **Read first.** Before you change a function, look at who calls it and at how the code around it does such things. Search for what you need by what it does and by name. If it's there, use it. That goes for what you wrote yourself an hour ago too.
 2. **All that was asked, and only that.** Hold on to each part of the request and each rule the user gave. No extra features, options, files, packages, documents or tidying. If you notice something else, say so and leave it. If two readings lead to different code, ask.
-3. **The smallest whole change.** Repair a fault where it begins, not where it shows, and in every copy that has it. Change its callers along. No helper, layer or setting for a single use.
+3. **The smallest whole change.** Take the first that does it: nothing, what the project has, the language or platform, an installed package, and only then code of your own. No helper, layer or setting for a single use. Ask a database or service once for all, not once for each. Repair a fault where it begins, in every copy, and change its callers along.
 4. **The edges belong to it:** nothing, one, many, exactly at a limit, missing, twice, stopped halfway. Handle what can happen, and check what comes from outside. Leave out what can't happen.
 5. **Let faults be heard.** Never catch an error only to drop it, switch off a warning, or loosen a test to get through. If one of these is right for once, write the reason beside it.
 6. **Nothing that only looks finished.** No stand-ins, made-up values or "for now". If you can't do a part, say so. A comment says why, never what the line does or what you changed.
@@ -21,11 +21,9 @@ Slop is code that looks finished and that nobody has checked. The cheapest momen
 
 Where the code around you does otherwise, keep its style, but not its faults.
 
+Before something bigger (several files, stored data, money, sign-in) write down the plan and have it checked: skill `plan`. Was it wrong? Change it first.
+
 If Watchdawg's hooks are on, it looks at each edit and once more when you're done. It sees facts and no reasons: put right what is true, and where the code is right as it stands, keep it and say why.
-
-## Before something bigger
-
-If the request takes more than one file or one sitting, write down four things first, in a few lines and in your answer, not in a file: what will be true when it's done, which files change, which edges there are, and what you leave out. If one question decides between two ways, ask that one. Then build it in steps that can each be checked, and check each.
 
 ## When it doesn't want to work
 
