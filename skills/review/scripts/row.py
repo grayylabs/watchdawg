@@ -152,7 +152,7 @@ def worked_out(event, memory, repo, root, here, tree, files, more, rules, start,
             left.append((k, p))
     where = Where(root, here)
     light = [p for p in found if not slop.KINDS[p.kind][0]]
-    gates = [points([p for _, p in left], light, len(heavy) - len(left), more, where), ran(data, repo, root, files, tree, where), read(files, unread_, more, begun_at(repo, last), where), compared(data, repo, root, files, grown, tree, where, start, last)]
+    gates = [points([p for _, p in left], light, len(heavy) - len(left), more, where), planned(repo, since, tree, where), ran(data, repo, root, files, tree, where), found_open(data, repo, root, since, where) or read(files, unread_, more, begun_at(repo, last), where), compared(data, repo, root, files, grown, tree, where, start, last)]
     gates = [x for x in [rules_gate(data["held"].get(root)), *(gates if files else [])] if x]
     at = f", in {where.name}" if files and where.name else ""
     short = f"+{sum(x[0] for x in grown.values())} −{sum(x[1] for x in grown.values())}" if files else "Its rules have changed"
@@ -199,6 +199,37 @@ def points(left, light, stay, more, where):
     todo = [f"- {where.file(p.name)}:{p.line}: {slop.KINDS[p.kind][2]}" for p in left[:MOST_POINTS]] + [f"- and {len(left) - MOST_POINTS} more in {files}"] * (len(left) > MOST_POINTS)
     return {"title": "Points", "state": "bad", "brief": count(len(left), "point"), "text": ". ".join([f"{len(left)} left", *some]), "button": "Fix", "leave": LEAVE, "lines": lines(left),
             "prompt": "Watchdawg still finds something in these places. Put right what is a fault, and tell me in one line why the rest may stay. Then run the project's own checks.\n" + "\n".join(todo)}
+
+
+def planned(repo, since, tree, where):
+    """How far the plan has come, if this session follows one."""
+    import plan
+    kept = watch.followed(repo, since)
+    if not kept:
+        return None
+    rest, all_ = plan.left(repo, kept, tree)
+    if not rest:
+        return {"title": "Plan", "state": "good", "brief": "planned files done", "text": f"Something happened in all of the {count(all_, 'planned file')}"}
+    return {"title": "Plan", "state": "open", "brief": f"plan: {all_ - len(rest)}/{all_} files", "text": f"Nothing has happened yet in {len(rest)} of {count(all_, 'planned file')}", "lines": [look.clean(f"{x.verb} {x.path}", 160) for x in rest[:5]] + [f"and {len(rest) - 5} more"] * (len(rest) > 5),
+            "button": "Go on", "prompt": f"Go on with the plan in {where.file(f'.watchdawg/run/{plan.FILE}')}: {len(rest)} of its files {'is' if len(rest) == 1 else 'are'} still as they were. If one isn't needed after all, tell me why and take it out of the plan."}
+
+
+def found_open(data, repo, root, since, where):
+    """What the review found in this session and nobody has repaired or settled yet."""
+    run = books_of(repo)
+    try:
+        books = watchdawg.Repo.load(SimpleNamespace(run=run)) if run else None
+        report = books and watchdawg.newest_report(repo, books["codes"])
+        text = report.read_text("utf-8", "replace") if report and report.stat().st_mtime >= since["when"] and books["branch"] == (repo.git("symbolic-ref", "-q", "HEAD", check=False) or "").strip() else ""
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):  # the books are missing or broken, so they show nothing
+        return None
+    rest = watchdawg.still_open(text)
+    data["findings"][root] = [watch.mark(x) for x in rest]
+    rest = [x for x in rest if watch.mark(x) not in data["agreed"].get(root, [])]
+    if not rest:
+        return None
+    return {"title": "Review", "state": "bad", "brief": f"{count(len(rest), 'finding')} open", "text": f"The review found {count(len(rest), 'fault')} that {'is' if len(rest) == 1 else 'are'} still open", "lines": [look.clean(x, 160) for x in rest[:5]] + [f"and {len(rest) - 5} more"] * (len(rest) > 5),
+            "button": "Repair", "command": "watchdawg:review", "args": where.task("repair what the report in .watchdawg/reviews found, round after round until `watchdawg next` says DONE or STOP"), "leave": LEAVE}
 
 
 def ran(data, repo, root, files, tree, where):

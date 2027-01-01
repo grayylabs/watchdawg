@@ -47,12 +47,14 @@ Look closely  off [ on ] strict                           [ Improve ]  Copy  Sta
 |---|---|---|---|
 | **Points** | nothing is left that has to be put right | a fault is there that Watchdawg named | **Fix** asks the agent to put it right, or to say why it stays. It names the places, 30 at most. What it leaves with an answer is settled, until that line changes or goes |
 | **Checks** | the project's own checks passed after the last change, a test among them if the project has any | ✗ one failed, and the same command hasn't passed since. ○ none ran, the code has changed since, or nobody could see how it ended (`pytest \| head`) or on which code (`git stash && pytest && git stash pop`) | **Run checks** |
-| **Review** | a reader of `/watchdawg:review` saw every changed line | ○ 20 or more unread lines, new or taken out, touch sign-in, money, private data, a database or the like, or there are 300 unread ones or ten files | **Review** |
+| **Plan** (only if this session follows one) | something happened in every planned file | ○ some are still as they were | **Go on** |
+| **Review** | a reader of `/watchdawg:review` saw every changed line, and nothing that it found is open | ✗ a blocker or a should-fix is open | **Repair** goes on round after round, until nothing is open or you have to decide |
+| | | ○ 20 or more unread lines, new or taken out, touch sign-in, money, private data, a database or the like, or there are 300 unread ones or ten files | **Review** |
 | **Behaviour** | `/watchdawg:prove` compared old and new, and they work the same | ○ you asked for a clean-up of 20 lines or more, and nobody has compared it | **Prove** |
 | | | ○ it was compared, and it works differently | None: say whether that was meant |
 | **Rules** (only then) | | ○ `.watchdawg/RULES.md` asks for less than before the agent worked | **Accept** |
 
-A line with a dot needs no step now. **Leave as is** settles a line yourself: a fault that may stay, a check that failed
+A line with a dot needs no step now. **Leave as is** settles a line yourself: a fault that may stay, a finding of the review that you can live with, a check that failed
 for another reason, a difference that was meant, a clean-up that needs no proof. The row suggests the first step that is
 open, and you can take any other under **More ▲**.
 
@@ -104,11 +106,12 @@ is only a rule, and a rule can be forgotten.
 | | A program looks | Only a rule |
 |---|---|---|
 | **Does the wrong thing** | A rule of yours that a pattern can express. An import that isn't there, a function that Python, JavaScript or Go doesn't have. A call that a change left with too few values | Misreads the request, skips a part, misses an edge, treats the symptom. `strict` makes the agent go through the request again |
-| **Adds what nobody asked for** | New packages in eight languages, documents and Docker files that the request doesn't mention, a second version of a file, a file where only the layout changed | Extra features and options, tests nobody wanted |
-| **Ignores what exists** | A function whose name exists already, or one that sounds the same (`make_slug`, `slugify`), code that was copied, a change that reached only one of two copies | The same logic in other words, the style of the project, outdated calls, repeated values |
+| **Adds what nobody asked for** | Files that the plan doesn't name, and planned ones that were forgotten, if there was a [plan](../skills/plan/SKILL.md). New packages in eight languages, documents and Docker files that the request doesn't mention, a second version of a file, a file where only the layout changed | Extra features and options, tests nobody wanted |
+| **Ignores what exists** | A function whose name exists already, or one that sounds the same (`make_slug`, `slugify`), one that an installed package has (`debounce` beside lodash) or the language itself (`deepClone`, `is_leap_year`), code that was copied, a change that reached only one of two copies | The same logic in other words, the style of the project, outdated calls, repeated values |
 | **Bloats the code** | Imports, functions and private methods nobody uses, comments that repeat the code or tell what changed, stand-ins, functions that give everybody the same made-up answer, functions that grow by 30 lines and more | A helper with one user, parameters nobody uses |
 | **Hides problems** | Errors caught and dropped, checks switched off without a reason. Compiler, linter, coverage and pipeline asked for less than before | An error that is caught and told to the wrong person |
 | **Fakes proof** | Tests that check nothing, compare the code with itself, only meet their own mock or repeat the formula. Checks that got weaker. Code that acts differently under test, or knows the answer to one. "Tests pass" without a run after the last change | A test that is right and beside the point |
+| **Is slow** | The database asked once for each thing in a loop, in Python, JavaScript and TypeScript. Not in tests, scripts and migrations, and not where the loop goes through pages or batches | Every other way to be slow |
 | **Is risky** | Keys in a file, commands, queries and pages put together from text, passwords with a fast hash, package names that are almost a known one, certificates that aren't checked, `eval`, guessable secrets, callers that a change left behind | Everything else about safety, speed and timing. `/watchdawg:review` reads for that |
 | **Comes from how you work** | You see when a change touches sign-in, money, a database or the like, so that you have it reviewed | Vague requests, long sessions, code that nobody understood |
 
@@ -138,6 +141,10 @@ The cases are in [`evals/watch/cases`](../evals/watch/cases), and `python3 evals
 **On real code it's quiet.** We ran it over 50 commits of three projects of ours: one point, and it was worth a look.
 Over all of Python's own library, what it says about functions that don't exist was wrong only for names that exist on
 Windows alone, and those it leaves out now.
+
+**The two newest checks** (what the language has already, and the database in a loop) we ran over 1,481 files of Python's library and our own
+projects: one point, for Python's own `isleap`. Over 30,000 files of installed packages, 3.9 million lines, they named 9 functions, all of them
+written by hand, and 50 places that copy something by way of JSON, which is often meant. No loop was named there, so how many of those they miss we don't know.
 
 **We haven't measured yet whether an agent writes better code with it,** nor compared it with similar tools on the
 same cases. The whole way was tried in Claude Code with a scripted agent. If it's wrong about your code,

@@ -1,10 +1,12 @@
 """Tests of scripts/slop.py: what stands out in new lines, and what has to be left alone. Run: python3 -m unittest discover tests"""
 
 import sys
+import time
 import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "skills" / "review" / "scripts"))
+import least  # noqa: E402
 import slop  # noqa: E402
 
 KEY = "AKIA" + "Q3EGRT5YHNBVCDSW"  # in two parts, so that nobody takes this file for a leak
@@ -22,6 +24,52 @@ class Lines(unittest.TestCase):
                 self.assertEqual(kinds(name, bad), [kind])
             with self.subTest(good):
                 self.assertEqual(kinds(name, good), [])
+
+    def test_what_is_asked_once_for_each(self):
+        each = "async function f(ids) {{\n  for (const {} of ids) {{\n    {}\n  }}\n}}\n".format
+        self.each("one by one", [
+            ("a.py", "def f(ids):\n    return [User.objects.get(pk=i) for i in ids]\n", "def f(ids):\n    return [cache.get(i) for i in User.objects.filter(pk__in=ids)]\n"),
+            ("a.py", "def f(cur, ids):\n    for i in ids:\n        cur.execute('SELECT a FROM b WHERE id=%s', (i,))\n", "def f(cur, ids):\n    for i in ids:\n        cur.execute('UPDATE b SET a=1 WHERE id=%s', (i,))\n"),
+            ("a.py", "def f(session, ids):\n    for i in ids:\n        session.scalar(select(User).where(User.id == i))\n", "def f(session, batches):\n    for batch in batches:\n        session.scalars(select(User).where(User.id.in_(batch)))\n"),
+            ("a.py", "def f(session, ids):\n    for i in ids:\n        session.get(User, i)\n", "def f(session, urls):\n    for i in urls:\n        session.get(i)\n"),
+            ("a.py", "def f(cur, ids):\n    for i in ids:\n        cur.execute('SELECT a FROM b WHERE id=%s', (i,))\n", "def f(cur, ids):\n    for i in ids:\n        # each has a database of its own\n        cur.execute('SELECT a FROM b WHERE id=%s', (i,))\n"),
+            ("a.ts", each("id", "await prisma.user.findUnique({ where: { id } });"), each("id", "await send(id);")),
+            ("a.ts", each("id", "await db.query(`SELECT a FROM b WHERE id = $1`, [id]);"), each("id", "seen.add(id);") + "await db.query(`SELECT a FROM b WHERE id = ANY($1)`, [ids]);\n"),
+            ("a.ts", each("{ id }", "await supabase.from('b').select('a').eq('id', id);"), each("id", "await prisma.user.findUnique({ where: { name } });")),
+            ("a.ts", "const f = (ids) => Promise.all(ids.map(async (id) => await prisma.user.findUnique({ where: { id } })));\n", "const f = (pages) => Promise.all(pages.map(async (page) => await prisma.user.findMany({ skip: page })));\n")])
+        self.each("one by one", [
+            ("a.py", "def f(entries):\n    for e in entries:\n        User.objects.get(pk=e)\n", "def f(tries):\n    for e in tries:\n        User.objects.get(pk=e)\n"),
+            ("a.py", "def f(ids):\n    for i in ids:\n        User.objects.get(pk=i)\n", "def f(ids):\n    for i in ids:\n        User.objects.get(pk=i)  # five at most, and each is locked\n"),
+            ("a.ts", each("id", "await supabase.from('b').select('a').eq('id', id)\n    done()"), each("id", "const all = await supabase.from('b').select('a')\n    show(id)")),
+            ("a.ts", each("id", "await userModel.findById(id);"), each("text", "await this.chatModel.create({ text });"))])
+        for head, one in (("for (const o of orders\n  .filter((x) => x.open)\n  .map((x) => x)) {", 1), ("for (const v of vegetables) {", 1), ("for (const t of userTables) {", 0), ("for (let p of maxTries) {", 0), ("for (const p of pages) {", 0)):
+            name = head.split()[2]
+            text = f"{head}\n  const a = await prisma.user.findMany({{ where: {{ id: {name}.id }} }});\n}}\n"
+            self.assertEqual(len(list(least.asked_in_scripts(text, text))), one, head)
+        text = "for (const id of ids) {\n  const { data } = await supabase.from('a').select('a').returns<Row[]>().eq('id', id);\n}\n"
+        self.assertEqual(len(list(least.asked_in_scripts(text, text))), 1)
+        text = "await inChunks(ids)\n  .map(async (some) => await prisma.user.findMany({ where: { id: { in: some } } }));\n"
+        self.assertEqual(len(list(least.asked_in_scripts(text, text))), 0)
+        text = "for (const id of ids) {\n  const a = await prisma.user.findMany({ take: 5 }).catch((e) => report(id, e));\n}\n"
+        self.assertEqual(len(list(least.asked_in_scripts(text, text))), 0)
+        packed, begun = "const x = [" + "a.b(c)." * 20000 + "d];\n", time.time()
+        self.assertEqual(list(least.asked_in_scripts(packed, packed)), [])
+        self.assertLess(time.time() - begun, 3)  # it takes a fraction of a second, and once took minutes
+        self.assertEqual(kinds("migrations/a.py", "def f(ids):\n    return [User.objects.get(pk=i) for i in ids]\n"), [])
+
+    def test_what_the_language_has_already(self):
+        self.each("built in", [
+            ("a.py", "def is_leap(y):\n    return y % 4 == 0 and (y % 100 != 0 or y % 400 == 0)\n", "def is_leap(y):\n    return calendar.isleap(y)\n"),
+            ("a.py", "def deep_copy(x):\n    if isinstance(x, dict):\n        return {k: deep_copy(v) for k, v in x.items()}\n    return x\n", "def deep_copy(folder):\n    if isinstance(folder, str):\n        return shutil.copytree(folder, folder + '.bak')\n    return None\n"),
+            ("a.py", "def deep_copy(profile):\n    if isinstance(profile, dict):\n        return {k: deep_copy(v) for k, v in profile.items()}\n    return profile\n", "def median(xs):\n    xs = sorted(xs)\n    return xs[len(xs) // 2]\n"),
+            ("a.ts", "const copy = JSON.parse(JSON.stringify(form));\n", "const useForm = defineStore('form', { actions: { copy() { return JSON.parse(JSON.stringify(this.form)); } } });\n"),
+            ("a.ts", "const copy = JSON.parse(JSON.stringify(form));\n", "const copy = JSON.parse(JSON.stringify(form)); // the server sees it in just this form\n"),
+            ("a.ts", "const copy = JSON.parse(JSON.stringify(form));\n", "const form = reactive({ a: 1 });\nconst copy = JSON.parse(JSON.stringify(form));\n"),
+            ("a.ts", "export const unique = (xs) => xs.filter((x, i) => xs.indexOf(x) === i);\n", "export const unique = (prefix) => prefix + Date.now();\n"),
+            ("a.ts", "export function deepClone(x) {\n  return JSON.parse(JSON.stringify(x));\n}\n", "export function read(x) {\n  return JSON.parse(x);\n}\n"),
+            ("a.ts", "export function generateUUID() {\n  return 'xxxx'.replace(/x/g, () => (Math.random() * 16 | 0).toString(16));\n}\n", "export function uuid(params) {\n  return check(params, /^[0-9a-f-]+$/);\n}\n"),
+            ("a.ts", "export function padLeft(x, n) {\n  while (x.length < n) x = '0' + x;\n  return x;\n}\n", "export function padLeft(x, n) {\n  return x.padStart(n, '0');\n}\n"),
+            ("a.ts", "export const unique = (xs) => xs.filter((x, i) => xs.indexOf(x) === i);\n", "export const unique = (xs) => {\n  const seen = {};\n  return xs.filter((x) => !seen[x.id] && (seen[x.id] = true));\n};\n")])
 
     def test_errors_that_nobody_hears_of(self):
         self.each("swallowed", [
@@ -119,7 +167,7 @@ class Lines(unittest.TestCase):
                 self.assertLessEqual({p.name for p in slop.points(name, text)}, {name})
 
     def test_every_kind_says_what_to_do(self):
-        text = "".join(Path(slop.__file__).with_name(x).read_text("utf-8") for x in ("slop.py", "cheat.py", "calls.py", "watch.py"))
+        text = "".join(Path(slop.__file__).with_name(x).read_text("utf-8") for x in ("slop.py", "cheat.py", "calls.py", "watch.py", "least.py"))
         for kind in slop.KINDS:
             self.assertGreaterEqual(text.count(f'"{kind}"'), 1 if kind in ("rule",) else 2 - (kind in ("claim", "copy", "drifted")), kind)
 

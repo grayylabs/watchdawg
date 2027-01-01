@@ -23,7 +23,7 @@ LEVELS = ("off", "on", "strict")
 RULES = ".watchdawg/RULES.md"
 OPENING = "Watchdawg looked at"
 EDITS = ("Edit", "Write", "MultiEdit", "NotebookEdit")
-SHAPE = 3  # of what is remembered. Notes that another version of Watchdawg made in the middle of a session are begun anew
+SHAPE = 4  # of what is remembered. Notes that another version of Watchdawg made in the middle of a session are begun anew
 SLOW = 8  # seconds for one call of git. In a project where that isn't enough only the rules apply
 MOST_FILES, MOST_CODE = 150, 4_000_000  # changed files that are looked at, and bytes of code in which copies are searched
 CORRECTS = re.compile(r"^\W*(no|nope|stop|don'?t|never|again|wrong)\b[,.! ]|\b(i|we) (already |have |just )*(said|told you|asked you)\b|\byou (still|again|keep|always) \w+|\bwe (never|always|don'?t) \w+ (\w+ )*(here|in this)\b|\bhow (many times|often)\b", re.I)
@@ -72,7 +72,7 @@ class Memory:
         self.file = self.folder / "session.json"
         self.data = {"shape": SHAPE, "asked": [], "roots": {}, "told": [], "ran": [], "slow": [], "mute": [], "warned": [], "edits": 0, "held_up": False, "refused": [], "rule": False, "told_rules": False, "plain": "", "began": 0,
                      # for the row above the prompt (row.py), and kept until the session ends
-                     "since": {}, "words": [], "runs": [], "named": {}, "read": {}, "cleaned": {}, "wish": False, "stay": {}, "fixes": {}, "answering": None, "asks": False, "sent": [], "shown": {}, "held": {}, "accepted": "", "loosened": [], "seen": {}, "level": "", "here": None, "hidden": False, "drawn": False}
+                     "since": {}, "words": [], "runs": [], "named": {}, "read": {}, "cleaned": {}, "wish": False, "stay": {}, "fixes": {}, "answering": None, "asks": False, "sent": [], "shown": {}, "held": {}, "findings": {}, "agreed": {}, "built": [], "accepted": "", "loosened": [], "seen": {}, "level": "", "here": None, "hidden": False, "drawn": False}
         with contextlib.suppress(OSError, ValueError):
             kept = json.loads(self.file.read_text("utf-8"))
             self.data.update(kept if kept.get("shape") == SHAPE else {})
@@ -581,7 +581,7 @@ def gather(event, memory, root):
         with project(memory, root) as repo:
             files, _ = changed(repo, begun(repo, kept)[0])
             guarded(data, repo, root)
-            found = everything(repo, files, "\n".join(data["asked"]), ready(kept["rules"])) + unproven(repo, root, files, data, event.get("last_assistant_message") or "") if files else []
+            found = everything(repo, files, "\n".join(data["asked"]), ready(kept["rules"])) + unproven(repo, root, files, data, event.get("last_assistant_message") or "") + beside_the_plan(repo, root, files, data) if files else []
             return files, found + (unseen(files, data["ran"]) if kept["level"] == "strict" else [])
     except subprocess.TimeoutExpired:
         data["slow"].append(root)
@@ -680,7 +680,7 @@ def unproven(repo, root, files, data, said):
     return [slop.Point("claim", last, 1, what)] if what else []
 
 
-def own_checks(repo):
+def own_checks(repo, most=4):
     """The commands with which this project checks itself, as far as it says so in the usual places."""
     import facts
     import slop
@@ -691,7 +691,34 @@ def own_checks(repo):
     out += [f"make {x}" for x in re.findall(r"(?m)^(test|check|lint)\s*:", slop.read(repo, "Makefile"))]
     if not out:
         out = [x for n, x in (("Cargo.toml", "cargo test"), ("go.mod", "go test ./..."), ("pytest.ini", "pytest"), ("tox.ini", "tox")) if there(n)] or ["pytest"] * ("[tool.pytest" in slop.read(repo, "pyproject.toml"))
-    return out[:4]
+    return out[:most]
+
+
+def followed(repo, since):
+    """The plan that this session follows, or none. One from an earlier session says nothing about what is done today."""
+    import plan
+    import row
+    run = row.books_of(repo)
+    kept = plan.noted(run) if run else None
+    return kept if kept and since and kept["when"] >= since["when"] and plan.follows(repo, kept) else None
+
+
+def beside_the_plan(repo, root, files, data):
+    """What was planned and isn't done, and what was done and isn't planned."""
+    import plan
+    import slop
+    kept = followed(repo, data["since"].get(root))
+    named = [x.path for x in plan.parse(kept["text"]).changes] if kept else []
+    planned = lambda n: any(plan.holds(x, n) for x in named)  # noqa: E731
+    if not kept or mark(kept["text"]) in data["built"] or not any(map(planned, files)):  # this request was about something else
+        return []
+    rest = plan.left(repo, kept, repo.tree())[0]
+    if not rest:
+        data["built"] = [*data["built"], mark(kept["text"])]  # what is asked for from now on isn't held against it
+    if data["asks"]:  # whoever ends with a question may only be halfway
+        return []
+    other = [n for n in of_code(files) if not slop.TESTS.search(n) and not planned(n)]
+    return [slop.Point("planned", x.path, 1, f"the plan says {x.verb}, and nothing has happened there") for x in rest] + [slop.Point("unplanned", n, 1, "the plan doesn't name this file") for n in other]
 
 
 def unseen(files, ran):
@@ -747,7 +774,7 @@ def on_row(event, memory):
     if do in LEVELS:
         relevel(memory, do, event.get("cwd") or os.getcwd())
     elif do == "fresh" and root in data["since"]:
-        for name in ("named", "stay", "shown", "cleaned", "read"):
+        for name in ("named", "stay", "shown", "cleaned", "read", "findings", "agreed"):
             data[name].pop(root, None)
         forget(data, root)
         visit(memory, root, lambda repo: begin(data, repo, root))
@@ -755,6 +782,8 @@ def on_row(event, memory):
         data["hidden"] = do == "hide"
     elif do == "leave" and event.get("gate") == "Rules":
         accept(data, root)
+    elif do == "leave" and event.get("gate") == "Review":
+        data["agreed"][root] = data["findings"].get(root, [])
     elif do == "leave" and event.get("gate") == "Points":
         data["stay"][root] = data["shown"].get(root, [])
     elif do == "leave" and event.get("gate") == "Checks":

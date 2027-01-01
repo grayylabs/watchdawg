@@ -42,6 +42,24 @@ class Files(unittest.TestCase):
             self.assertEqual(kinds(name, bad), ["no check"], bad)
             self.assertEqual(kinds(name, good), [], good)
 
+    def test_before_and_after_is_no_comparison_with_itself(self):
+        for name, good in [
+                ("test_a.py", "class T(X):\n    def test_refused(self):\n        before = self.file.read_bytes()\n        for x in (1, 2):\n            self.pay(x)\n            self.assertEqual(self.file.read_bytes(), before)\n"),
+                ("test_a.py", "def test_refused():\n    before = total(c)\n    with raises(OSError):\n        pay(c)\n    assert total(c) == before\n"),
+                ("a.test.ts", "it('refuses', () => {\n  const before = read(file);\n  pay(5);\n  expect(read(file)).toEqual(before);\n});\n"),
+                ("test_a.py", "class T(X):\n    def test_refused(self):\n        before = total(c)\n        self.assertRaises(OSError, pay, c)\n        self.assertEqual(total(c), before)\n"),
+                ("test_a.py", "def test_note():\n    before = total(c)\n    c.note = 'x'\n    assert total(c) == before\n"),
+                ("test_a.py", "def test_notes():\n    before = total(c)\n    for x in (1, 2):\n        assert total(c) == before\n        pay(x)\n"),
+                ("a.test.ts", "it('refuses', () => {\n  const before = total(c);\n  expect(() => pay(5)).toThrow();\n  expect(total(c)).toEqual(before);\n});\n"),
+                ("a.test.ts", "it('stays', () => {\n  const before = total(c);\n  c.note = 'x';\n  expect(total(c)).toEqual(before);\n});\n")]:
+            self.assertEqual(kinds(name, good), [], good)
+        for between in ("assert c.ready", "assert is_ready(c)", "print(wanted)", "assert isinstance(wanted, int)", "other = total(d)"):
+            bad = f"def test_total():\n    wanted = total(c)\n    {between}\n    assert total(c) == wanted\n"
+            self.assertEqual(kinds("test_a.py", bad), ["no check"], bad)
+        for between in ("console.log(wanted);", "expect(wanted).toBeDefined();", "const other = total(d);"):
+            bad = f"it('adds', () => {{\n  const wanted = total(c);\n  {between}\n  expect(total(c)).toEqual(wanted);\n}});\n"
+            self.assertEqual(kinds("a.test.ts", bad), ["no check"], bad)
+
     def test_tests_that_only_meet_their_stand_in(self):
         for name, bad, good in [
                 ("test_a.py", "def test_pay():\n    bank = Mock()\n    bank.send(5)\n    bank.send.assert_called_once_with(5)\n", "def test_pay():\n    bank = Mock()\n    pay(bank, 5)\n    bank.send.assert_called_once_with(5)\n"),

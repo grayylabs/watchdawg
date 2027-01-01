@@ -323,6 +323,43 @@ class Row(Session):
         self.done()
         self.assertEqual((self.gate("Review")["state"], self.gate("Review")["text"]), ("good", "All 48 changed lines were read"))
 
+    def found(self, state="open"):
+        self.review()
+        self.report(text=f"# Review\nVersion {self.version()}\n\n### 1 · should fix · {state} · billing.py:1 · The sum is wrong\nCase: a user pays 5 and gets 7.\nCause: line 1.\nShown: ran: 7.\nRepair: 5.\n\n## Not covered\n- nothing\n")
+
+    def test_what_a_review_found_stays_until_it_is_repaired_or_left(self):
+        self.ask("add parts")
+        self.edit("billing.py", LONG)
+        self.found()
+        self.done()
+        gate = self.gate("Review")
+        self.assertEqual((gate["state"], gate["brief"], gate["button"], gate["command"]), ("bad", "1 finding open", "Repair", "watchdawg:review"))
+        self.assertIn("The sum is wrong", gate["lines"][0])
+        self.report(text=(self.root / ".watchdawg/reviews/one.md").read_text("utf-8").replace("· open ·", "· fixed ·"))
+        self.done()
+        self.assertEqual(self.gate("Review")["state"], "good")
+        self.found()
+        self.done()
+        self.assertEqual(self.gate("Review")["state"], "bad")
+        self.row(do="leave", gate="Review", root=self.one()["root"])
+        self.assertEqual(self.gate("Review")["state"], "good")
+
+    def test_a_plan_shows_how_far_it_has_come(self):
+        self.ask("add parts")
+        self.assertIsNone(self.gate("Plan"))
+        self.write(".watchdawg/run/plan.md", "# Parts\n\nAsked: add parts\n\n## Done when\n1. There are parts. Check: look\n\n## Changes\n- create `billing.py`: the parts\n- create `bills.py`: the bills\n")
+        self.run_("watchdawg plan", act=lambda: self.watchdawg("plan"))
+        self.edit("billing.py", LONG)
+        self.done()
+        gate = self.gate("Plan")
+        self.assertEqual((gate["state"], gate["brief"], gate["lines"], gate["button"]), ("open", "plan: 1/2 files", ["create bills.py"], "Go on"))
+        self.edit("bills.py", MORE)
+        self.done()
+        self.assertEqual(self.gate("Plan")["state"], "good")
+        self.watchdawg("plan", "--drop")
+        self.done()
+        self.assertIsNone(self.gate("Plan"))
+
     def test_only_what_somebody_read_is_read(self):
         self.ask("add parts")
         self.edit("billing.py", LONG)

@@ -18,6 +18,7 @@
   <a href="#install">Install</a> ·
   <a href="#what-changes">What changes</a> ·
   <a href="#how-it-works">How it works</a> ·
+  <a href="#from-the-idea-to-done">From the idea to done</a> ·
   <a href="#stopping-slop-before-its-written">While you write</a> ·
   <a href="#does-it-work">Does it work?</a> ·
   <a href="#commands">Commands</a> ·
@@ -169,6 +170,24 @@ not proof from real users.
 The cases, the method and how to run them yourself are in **[How we measured](docs/EVALS.md)**. To see what
 it writes, read **[a real report](docs/EXAMPLE.md)**.
 
+## From the idea to done
+
+`/watchdawg:build add refunds` takes a change the whole way. You can also use each part alone.
+
+| | What happens |
+|---|---|
+| **Before** | Your agent writes a short plan: what will be true, which files change, what is left out. A program holds it against your project: files and names that aren't there, functions you have already, callers nobody thought of. If the change is big or risky, a fresh reader looks for a smaller way and for what the plan gets wrong |
+| **While it writes** | The least code that does the whole job: first what your project has, then the language, then an installed package. And no slop, see below |
+| **After** | The project's own checks, then a review by a helper who didn't write it. Then repairs, round after round. Each repair is attacked by a helper who didn't make it |
+
+What comes next isn't left to the agent's memory. `watchdawg next` works it out from the files, the runs and the report, and it says
+"done" only when everything in the plan is there, each of the project's checks passed on this very code (or you hear which one was left out), and nothing that matters is open. After four rounds of
+repairs, or if they bring as many new faults as they solve, it stops and asks you.
+
+For a change in one or two files all this is too much, and the agent is told to just build it.
+
+**We haven't measured yet** whether changes get better this way, or what it costs you in time and tokens. Each round starts another helper.
+
 ## Stopping slop before it's written
 
 Cleaning up is the expensive way. In Claude Code, Watchdawg also stays beside your agent while it writes:
@@ -187,7 +206,8 @@ This is what the agent reads after an edit:
 > - shop/export.py:19 every error is caught here, and nobody hears of it. Handle it, let it go up, or write beside it why nobody has to know.
 > - shop/export.py:7 there is a `format_price` already, at shop/money.py:4. If it does the same, use that one.
 
-It also finds stand-ins and made-up answers, functions that don't exist, callers that were left behind, tests that
+It also finds functions that your language or an installed package has already, a database that is asked once for each thing
+in a loop, stand-ins and made-up answers, functions that don't exist, callers that were left behind, tests that
 can't fail, linter and pipeline settings that were quietly loosened, code that acts differently under test, packages
 nobody asked for, and "all tests pass" when nobody ran them. Only new lines count, and no edit is ever
 blocked. The program uses no AI, runs none of your code, and leaves nothing in your project.
@@ -215,6 +235,8 @@ What it can see, what it can't, and how to turn it off: **[Watching](docs/WATCH.
 
 | Command | What it does |
 |---|---|
+| `/watchdawg:build` | Takes a change from the plan to the last repair. Without a request it finishes the change that is there |
+| `/watchdawg:plan` | Checks a plan against your project before any code is written |
 | `/watchdawg:watch` | Turns the watching on, off or to strict, and adds rules of your own |
 | `/watchdawg:improve` | Cleans up the codebase, or the folder you name |
 | `/watchdawg:prove` | Compares old and new for any change. Also breaks your change on purpose, to see if a test notices |
@@ -229,7 +251,7 @@ You can also just ask: "is this safe to merge?", "does it still do the same?"
 <summary><strong>Will it commit or push anything?</strong></summary>
 <br>
 
-No. It changes files when you ask for a clean-up. While it watches it changes none. Committing is up to you.
+No. It changes files when you ask for a clean-up, a repair or a build. While it watches it changes none. Committing is up to you.
 </details>
 
 <details>

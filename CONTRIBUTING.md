@@ -23,7 +23,7 @@ Shorter rules are as welcome as new ones.
 
 ## Changing what the watching sees
 
-`slop.py`, `cheat.py` and `calls.py` speak to an agent in the middle of its work, so a false alarm costs more than a miss. A new check needs
+`slop.py`, `least.py`, `cheat.py` and `calls.py` speak to an agent in the middle of its work, so a false alarm costs more than a miss. A new check needs
 a pair in `tests/test_slop.py`, `test_cheat.py` or `test_calls.py`: the slop, and code that looks like it and is right. Try it on a few big projects
 before you send it, and say how often it was wrong. `python3 evals/watch/run.py` runs the cases from
 [How we measured](docs/WATCH.md#how-often-its-right). We have seen them, so they only show whether something got worse.
@@ -35,10 +35,12 @@ It lives in `skills/review/scripts/`:
 | File | What it does |
 |---|---|
 | `watchdawg.py` | the commands, and the review |
+| `plan.py` | holds a plan against the project, and works out the next step from there to the last repair |
 | `prove.py` | runs old and new and compares them |
 | `facts.py` | checks what a text says against the project |
 | `look.py` | finds copies next to a change |
 | `slop.py` | what stands out in new lines, and in a change as a whole |
+| `least.py` | new code that the language, a package or a single question to the database makes needless |
 | `cheat.py` | changes that only look as if they had passed: a lower bar, tests that can't fail, code that knows it's tested |
 | `calls.py` | calls that can't work, errors that are dropped, answers that are made up |
 | `popular.py` | names of well-known packages, to notice one that is almost the same |

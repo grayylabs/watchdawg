@@ -324,6 +324,17 @@ class Whole(Session):
         self.commit("Money")
         self.assertIn("there is a `format_price` already, at lib/money.py:1", self.edit("shop/cart.py", "def format_price(c):\n    return str(c / 100)\n"))
 
+    def test_a_function_that_an_installed_package_has(self):
+        own = "export function debounce(f, ms) {\n  let t;\n  return () => {\n    clearTimeout(t);\n    t = setTimeout(f, ms);\n  };\n}\n"
+        self.assertNotIn("comes with", self.edit("a.ts", own))
+        self.write("package.json", '{"dependencies": {"lodash": "^4.17.21"}}')
+        self.commit("Packages")
+        os.remove(str(self.root / "a.ts"))
+        self.assertIn("`debounce` comes with `lodash`, which this project has", self.edit("b.ts", own))
+        self.write("site/package.json", '{"dependencies": {"react": "1"}}')
+        self.assertNotIn("comes with", self.edit("site/b.ts", own))  # that folder has packages of its own
+        self.assertNotIn("comes with", self.edit("c.ts", "import _ from 'lodash';\n\n" + own))
+
     def test_code_that_was_copied(self):
         body = "".join(f"    if order['kind'] == '{k}':\n        total = total + order['{k}'] * rate - order['less']\n        seen.append(total)\n" for k in "abcdef")
         self.write("one.py", f"def add_orders(order, rate, total, seen):\n{body}    return total\n")

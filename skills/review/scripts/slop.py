@@ -13,6 +13,7 @@ from pathlib import Path
 import calls
 import cheat
 import facts
+import least
 import look
 import popular
 
@@ -36,9 +37,13 @@ KINDS = {  # kind: (heavy, early, what to do about it)
     "still used": (True, False, "Change these places too"),
     "missing": (True, False, "Look up what it is really called, or whether it exists at all"),
     "placeholder": (True, False, "Write the real thing, or tell the user what is missing"),
+    "planned": (False, False, "Do it, or take it out of the plan, run `watchdawg plan` again and tell the user"),
+    "unplanned": (False, False, "Did it have to change? Then tell the user why. If not, put it back"),
     "unseen": (False, False, "Break the code for a moment and see them fail, or let `watchdawg prove` do it"),
     "drifted": (False, False, "Does the same change belong there? If not, say why"),
     "exists": (False, True, "If it does the same, use that one"),
+    "built in": (False, True, "If it fits, use that and write nothing of your own"),
+    "one by one": (False, True, "Ask for all of them at once, or write beside it why it can't be"),
     "copy": (False, False, "Use the one that is there, or say why it takes two"),
     "unused": (False, False, "Take it out, or use it"),
     "package": (False, False, "Can the language, or a package that is already here, do it? If it's needed, say so to the user"),
@@ -180,6 +185,8 @@ def points(name, text, old="", rules=(), new=None):
     if not test:
         for step in (calls.answers, calls.guessed):
             step(name, text, "\n".join(bare), came, say)
+        least.built_in(name, text, "\n".join(bare), came, say)
+        least.one_by_one(name, text, "\n".join(plain), "\n".join(bare), came, say)
         calls.built(name, text, came, lambda kind, n, what: (kind, n) in {(p.kind, p.line) for p in out} or say(kind, n, what))
     calls.names(name, text, "\n".join(bare), came, say)
     if name.endswith((".py", ".pyi")):
@@ -389,12 +396,18 @@ def twins(repo, name, text, old, new=None):
     if TESTS.search(name) or ROUTES.search(name):
         return []
     mine = [h for h in heads(name, text) if h.line in came and h.name not in before and len(h.name) >= 5 and h.name not in USUAL and not h.name.startswith("__")]
-    found = grep(repo, *(h.name for h in mine))
-    out = []
-    for h in mine:
-        there = [(f, n) for f, n, t in found if f != name and Path(f).suffix.lower() in family(name) and not TESTS.search(f) and not ROUTES.search(f) and any((m[2] or m[3]) == h.name and not m[1] for m in look.UNIT.finditer(t))]
+    there = homes(repo, {h.name: name for h in mine})
+    return [Point("exists", name, h.line, f"there is a `{h.name}` already, at {look.shown(there[h.name][0][0])}:{there[h.name][0][1]}") for h in mine if h.name in there] + [
+        Point("exists", name, h.line, f"`{h.name}` comes with `{package}`, which this project has") for h, package in least.packaged(repo, name, text, mine) if h.name not in there]
+
+
+def homes(repo, wanted):
+    """{name: [(file, line)]} for functions that the project has already. wanted: {name: the file in which a new one of that name is to stand}"""
+    found, out = grep(repo, *wanted), {}
+    for w, name in wanted.items():
+        there = [(f, n) for f, n, t in found if f != name and Path(f).suffix.lower() in family(name) and not TESTS.search(f) and not ROUTES.search(f) and any((m[2] or m[3]) == w and not m[1] for m in look.UNIT.finditer(t))]
         if there and len({f for f, _ in there}) < 3:  # in three files and more it's a habit of the project
-            out.append(Point("exists", name, h.line, f"there is a `{h.name}` already, at {look.shown(there[0][0])}:{there[0][1]}"))
+            out[w] = there
     return out
 
 
