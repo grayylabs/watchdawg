@@ -82,14 +82,14 @@ class Reading(Project):
             self.assertEqual(look.Repo(self.root).raw("d/a.py"), "")
 
     def test_hostile_text_takes_no_time(self):
-        begun, many = time.time(), 200_000
+        begun, many = time.process_time(), 200_000
         for name, text in (("a.js", 'x = "' + '\\"' * (many // 2)), ("a.js", "x = 1 " + "/* " * (many // 3)), ("a.js", "`\\" * (many // 2)), ("a.js", "catch{/*\n" * (many // 9)), ("a.py", '"""\n' + "\'\'\'\n" * (many // 4)),
                            ("a.py", "from x import (\n" * (many // 16)), ("a.go", "func (\n" * (many // 7)), ("config.json", "{\n" + "\n" * many), ("a.ts", "import {\n" * (many // 9))):
             (self.root / "a").mkdir(exist_ok=True)
             (self.root / name).write_text(text)
             look.beside(self.root, {name: set(range(1, text.count("\n") + 2))}, gone={name: list(enumerate(text.split("\n"), 1))})
             (self.root / name).unlink()
-        self.assertLess(time.time() - begun, 40)
+        self.assertLess(time.process_time() - begun, 40)  # of our own, however busy the computer is
 
 
 class Beside(Project):
