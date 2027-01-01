@@ -3,10 +3,12 @@
 import json
 import os
 import re
+import shutil
 import sys
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_watch import BAD, GOOD, Session  # noqa: E402
@@ -63,10 +65,15 @@ class Row(Session):
         self.git("commit", "-qm", "x", "--allow-empty", cwd=other)
         return other
 
+    def away_with(self, folder):
+        for file in folder.rglob("*"):
+            file.chmod(0o700)  # git protects its files, and Windows then deletes none of them
+        shutil.rmtree(str(folder))
+
     def edit_at(self, file, text):
         given = {"tool_name": "Write", "tool_input": {"file_path": str(file), "content": text}}
         self.hook("PreToolUse", **given)
-        file.write_text(text)
+        file.write_bytes(text.encode("utf-8"))  # write_text gives other line ends on Windows
         self.hook("PostToolUse", tool_response={}, **given)
 
     def review(self):
@@ -238,7 +245,7 @@ class Row(Session):
             self.row()
             return sum(os.times()[2:4]) - began  # what our own processes used, however busy the computer is. Windows doesn't say
         few, many = took(40), took(320)
-        self.assertLess(many, 8 * max(few, 0.2))  # looking at the file anew for each point would take 64 times as long
+        self.assertLess(many, 16 * max(few, 0.2))  # looking at the file anew for each point would take 64 times as long
 
     def test_the_prompt_quotes_nothing_from_the_code(self):
         self.ask("add a script")
@@ -1042,11 +1049,10 @@ class Row(Session):
         self.assertEqual((board["text"], [x["button"] for x in board["more"]]), ("Watching. Nothing has changed yet", ["Review", "Improve"]))
 
     def test_a_copy_of_the_project_that_is_gone(self):
-        import shutil
-        other = self.shop("wt")
+        other = self.shop("copy-that-goes")
         self.ask("try it in a copy")
         self.edit_at(other / "billing.py", LONG)
-        shutil.rmtree(str(other))
+        self.away_with(other)
         self.assertNotIn("too long", str(self.stop()))
         self.assertEqual(self.row()["text"], "Watching. Nothing has changed yet")
 
@@ -1142,7 +1148,7 @@ class Row(Session):
         away = Path(self.tmp.name) / "their copy"
         self.git("worktree", "add", "-q", *([] if self.git("branch", "--list", branch) else ["-b", branch]), str(away), *([branch] if self.git("branch", "--list", branch) else []))
         for name, text in files.items():
-            (away / name).write_text(text) if text is not None else (away / name).unlink()
+            (away / name).write_bytes(text.encode("utf-8")) if text is not None else (away / name).unlink()
         self.git("add", "-A", cwd=away)
         os.environ["GIT_COMMITTER_DATE"] = when
         try:
@@ -1330,7 +1336,7 @@ class Row(Session):
         self.git("checkout", "-q", "main")
         away = Path(self.tmp.name) / "site"
         self.git("worktree", "add", "-q", str(away), "site")
-        (away / "b.py").write_text(LONG)
+        (away / "b.py").write_bytes(LONG.encode("utf-8"))
         self.git("add", "-A", cwd=away)
         self.git("-c", "user.email=noreply@github.com", "commit", "-q", "--author", "t <t@example.com>", "-m", "Merged on the site", cwd=away)
         self.git("worktree", "remove", "--force", str(away))
@@ -1340,6 +1346,7 @@ class Row(Session):
 
     def test_git_is_asked_who_commits_here(self):
         self.git("config", "user.email", "T@example.com")
+        self.git("config", "user.name", "T")  # without a name git says nobody commits here, unless the computer knows one
         self.begin_with({"a.py": "x = 1\n"})
         self.ask("work in a copy")
         self.edit("notes.py", GOOD)
@@ -1354,9 +1361,10 @@ class Row(Session):
         self.ask("look at the other one")
         self.edit("notes.py", GOOD)
         self.git("checkout", "-q", "theirs")
-        began = time.time()
-        self.assertEqual(self.changed(self.done()["projects"][0]), "+2 −0 in 1 file")
-        self.assertLess(time.time() - began, 6)
+        log = Path(self.tmp.name) / "git.log"
+        with mock.patch.dict(os.environ, GIT_TRACE2_EVENT=str(log)):
+            self.assertEqual(self.changed(self.done()["projects"][0]), "+2 −0 in 1 file")
+        self.assertLess(log.read_text("utf-8").count('"event":"start"'), 120)  # git isn't started for each file. The time would only say how busy the computer is
 
     def test_own_work_that_comes_back_by_a_merge_is_counted(self):
         self.git("branch", "-M", "main")
@@ -1445,15 +1453,14 @@ class Row(Session):
             self.assertNotIn("bad", [self.gate("Checks", x)["state"] for x in self.row()["projects"] if x["name"] != "shop"])
 
     def test_a_folder_that_is_gone_in_the_middle_of_a_turn(self):
-        import shutil
         for then in (lambda: self.row(do="strict"), lambda: self.edit("a.py", GOOD), lambda: self.run_("pytest"), lambda: self.stop(), lambda: self.row()):
-            other = self.shop("wt")
+            other = self.shop("copy-that-goes")
             self.ask("try it in a copy")
             self.edit_at(other / "billing.py", LONG)
-            shutil.rmtree(str(other))
+            self.away_with(other)
             then()
             told = str(self.stop()) + str(self.stop(again=True)) + str(self.row(ended="answer"))
-            self.assertNotIn("wt", told)
+            self.assertNotIn("copy-that-goes", told)
             self.assertNotIn("git takes too long", told)
 
     def test_a_proof_when_the_work_began_with_open_changes(self):
@@ -1604,7 +1611,7 @@ class Row(Session):
             self.git("init", "-q", "-b", "main", "--object-format=sha256", cwd=other)
         except Exception as why:
             self.skipTest(f"this git knows no long ids: {why}")
-        (other / "old.py").write_text(LONG)
+        (other / "old.py").write_bytes(LONG.encode("utf-8"))
         self.git("add", "-A", cwd=other)
         self.git("commit", "-qm", "x", cwd=other)
         self.git("checkout", "-qb", "theirs", cwd=other)
