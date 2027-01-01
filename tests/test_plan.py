@@ -30,9 +30,15 @@ Asked: let people take back a part of an order, never more than they paid
 REFUND = "\n\ndef refund(order, amount):\n    if not 0 < amount <= total(order['items']):\n        raise ValueError('amount')\n    return amount\n"
 TEST = "import unittest\n\nfrom orders import refund\n\n\nclass T(unittest.TestCase):\n    def test_part(self):\n        self.assertEqual(refund({'items': [{'price': 20, 'count': 1}]}, 5), 5)\n"
 HEAVY = "### {n} · should fix · {state} · orders.py:{n} · {title}\nCase: a reader asks and gets the wrong sum.\nCause: line {n}.\nShown: ran: it paid 7.\nRepair: compare.\n\n"
+PYTHON = f'"{Path(sys.executable).as_posix()}"'  # Windows has no python3 everywhere, and a shell there loses backslashes
 
 
 class Planned(Project):
+    def setUp(self):
+        super().setUp()
+        self.write(".gitignore", "__pycache__/\n")  # else a test run changes the project, and counts for no version of it
+        self.commit("What git leaves out")
+
     def plan(self, text=PLAN, code=0, *more):
         self.write(".watchdawg/run/plan.md", text)
         return self.watchdawg("plan", *more, code=code)
@@ -193,7 +199,7 @@ class Afterwards(Planned):
         self.write("orders.py", (self.root / "orders.py").read_text("utf-8") + f"\n\ndef repair{n}():\n    return {n}\n")
 
     def test_the_whole_way(self):
-        self.write("Makefile", "test:\n\tpython3 -m unittest\n")
+        self.write("Makefile", f"test:\n\t{PYTHON} -m unittest\n")
         self.commit("Checks")
         self.git("switch", "-q", "-c", "refunds")
         self.next("PLAN")
@@ -280,7 +286,7 @@ class Afterwards(Planned):
         self.reviewed(done="- 1 · done · the test ran\n")
         self.assertIn("what became of the plan's point 2", self.watchdawg("gate", code=1))
         self.reviewed(done="- 1 · done · the test ran\n- 2 · not done · it pays anything\n")
-        self.watchdawg("run", f"{sys.executable} -m unittest test_refund")
+        self.watchdawg("run", f"{PYTHON} -m unittest test_refund")
         self.assertIn("the plan's point 2 isn't done", self.next("REPAIR"))
 
     def test_a_plan_goes_along_to_the_branch_that_is_begun_for_it(self):
@@ -319,7 +325,7 @@ class Afterwards(Planned):
         self.assertIn("nobody has read this change yet", self.next("REVIEW"))
 
     def checks(self):
-        self.write("Makefile", "test:\n\tpython3 -m unittest\nlint:\n\ttrue\n")
+        self.write("Makefile", f"test:\n\t{PYTHON} -m unittest\nlint:\n\ttrue\n")
         self.commit("Checks")
         self.begun()
 
@@ -483,7 +489,7 @@ class Afterwards(Planned):
         self.build()
         self.watchdawg("scope")
         self.read()
-        self.watchdawg("run", f"{sys.executable} -m unittest test_refund")
+        self.watchdawg("run", f"{PYTHON} -m unittest test_refund")
         self.reviewed(done="- 1 · done · the test ran\n- 2 · not done · it pays anything\n")
         self.next("REPAIR")
         self.plan(re.sub(r"(?m)^2\. .*\n", "", PLAN))
