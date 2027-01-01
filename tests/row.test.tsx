@@ -15,8 +15,8 @@ const DONE = { answer: '', durationMs: 1, isAborted: false, turnId: 't', reason:
 
 const POINTS = { title: 'Points', state: 'bad', brief: '1 point', text: '1 left', button: 'Fix', prompt: 'Put it right.', leave: 'Leave as is', lines: ['pay.py:4 every error is caught here'] }
 const CHECKS = { title: 'Checks', state: 'good', brief: 'checks passed', text: '`pytest` passed after the last change', button: 'Run checks', prompt: 'Run them.' }
-const REVIEW = { title: 'Review', state: 'open', brief: '0 of 48 lines read', text: '0 of 48 changed lines read by a reviewer', button: 'Review', command: 'watchdawg:review', args: '' }
-const CHANGED = { root: '/shop', name: '', text: '+48 −0 in 1 file', about: 'Since 14:05: +48 −0 in 1 file. It touches money', report: '**Watchdawg**: +48', gates: [POINTS, CHECKS, REVIEW], step: 0 }
+const REVIEW = { title: 'Review', state: 'open', brief: '0/48 reviewed', text: '0 of 48 changed lines read by a reviewer', button: 'Review', command: 'watchdawg:review', args: '' }
+const CHANGED = { root: '/shop', name: '', text: '+48 −0', about: 'Since 14:05: +48 −0 in 1 file. It touches money', report: '**Watchdawg**: +48', gates: [POINTS, CHECKS, REVIEW], step: 0 }
 const IDLE = { level: 'on', text: 'Watching. Nothing has changed yet', caught: '', projects: [] as (typeof CHANGED)[], more: [{ button: 'Improve', command: 'watchdawg:improve' }] }
 const BOARD = { ...IDLE, caught: '3 things pointed out to the agent, 2 put right', projects: [CHANGED] }
 const TO_REVIEW = { ...BOARD, projects: [{ ...CHANGED, gates: [REVIEW], step: 0 }] }
@@ -77,10 +77,13 @@ for (const surface of SURFACES) {
     await ends($)
     expect(asked()).toEqual([{ hook_event_name: 'Row', session_id: 's1', cwd: '/shop', drawn: false, watch: 'on', ended: 'answer' }])
     const ui = await band($, surface)
-    for (const text of [/^Watchdawg$/, /\+48 −0 in 1 file/, /✗ 1 point/, /✓ checks passed/, /○ 0 of 48 lines read/]) expect(await says(ui, text)).toBe(true)
+    expect(await says(ui, /^Watchdawg$/)).toBe(surface !== 'mobile')
+    for (const text of [/^\+48 −0$/, /✗ 1 point/, /✓ checks passed/, /○ 0\/48 reviewed/]) expect(await says(ui, text)).toBe(true)
     expect((await ui.find({ type: 'Button', key: 'go' }))?.props.label).toBe('Fix')
     expect(await says(ui, /touches money/)).toBe(false)
+    expect((await ui.find({ type: 'Button', key: 'details' }))?.props.label).toBe('More ▲')
     await ui.press({ key: 'details' })
+    expect((await ui.find({ type: 'Button', key: 'details' }))?.props.label).toBe('Less ▼')
     for (const text of [/touches money/, /1 left/, /pay\.py:4/, /passed after the last change/, /read by a reviewer/, /3 things pointed out/]) expect(await says(ui, text)).toBe(true)
     for (const key of ['do:0', 'do:2', 'leave:0', 'off', 'on', 'strict', 'more:Improve', 'copy', 'fresh', 'hide']) expect(await has(ui, key)).toBe(true)
     expect(await has(ui, 'do:1')).toBe(false) // what is done needs no button
@@ -89,6 +92,33 @@ for (const surface of SURFACES) {
     expect(await says(ui, /touches money/)).toBe(false)
   })
 }
+
+test('the logo is there, closed and open, and a terminal shows its sunglasses', async ($, on) => {
+  engine(on, BOARD)
+  await ends($)
+  for (const surface of SURFACES) {
+    const ui = await band($, surface)
+    for (const _ of ['closed', 'open']) {
+      const logo = await ui.find({ type: 'Svg' })
+      expect(Boolean(logo)).toBe(surface !== 'terminal')
+      if (surface === 'mobile') expect(logo?.props.alt).toBe('Watchdawg') // the name isn't written beside it there
+      expect(await says(ui, /⌐■-■/)).toBe(surface === 'terminal')
+      await ui.press({ key: 'details' })
+    }
+    await ui.unmount()
+  }
+})
+
+test('only what is wrong is red', async ($, on) => {
+  engine(on, BOARD)
+  await ends($)
+  const ui = await band($)
+  const color = async (text: RegExp) => (await ui.find({ type: 'Text', text }))?.props.color
+  expect(await color(/^✗ 1 point$/)).toBe('error')
+  expect(await color(/^✓ checks passed$/)).toBe(undefined)
+  expect(await color(/^✓$/)).toBe('success')
+  expect(await color(/^○$/)).toBe('warning')
+})
 
 test('it is there from the start, also with nothing to do', async ($, on) => {
   const { calls, asked } = engine(on, IDLE)

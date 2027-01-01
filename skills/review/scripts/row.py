@@ -154,12 +154,14 @@ def worked_out(event, memory, repo, root, here, tree, files, more, rules, start,
     light = [p for p in found if not slop.KINDS[p.kind][0]]
     gates = [points([p for _, p in left], light, len(heavy) - len(left), more, where), ran(data, repo, root, files, tree, where), read(files, unread_, more, begun_at(repo, last), where), compared(data, repo, root, files, grown, tree, where, start, last)]
     gates = [x for x in [rules_gate(data["held"].get(root)), *(gates if files else [])] if x]
-    head = "Its rules have changed" if not files else f"+{sum(x[0] for x in grown.values())} −{sum(x[1] for x in grown.values())} in {count(len(files) + more, 'file')}" + (f", in {where.name}" if where.name else "")
+    at = f", in {where.name}" if files and where.name else ""
+    short = f"+{sum(x[0] for x in grown.values())} −{sum(x[1] for x in grown.values())}" if files else "Its rules have changed"
+    head = short + (f" in {count(len(files) + more, 'file')}" if files else "") + at
     kinds = sorted(watch.risks(files, {n: sum(x) for n, x in grown.items()}))
     touches = f"touches {' and '.join(kinds)}" if kinds else ""
     known, now = told(data, root), Counter(f"{p.name}\t{p.kind}" for p in found)
     return {
-        "root": root, "name": where.name, "text": head, "about": f"Since {time.strftime('%H:%M', time.localtime(since['when']))}: {head}" + (f". It {touches}" if touches else ""), "gates": gates,
+        "root": root, "name": where.name, "text": short + at, "about": f"Since {time.strftime('%H:%M', time.localtime(since['when']))}: {head}" + (f". It {touches}" if touches else ""), "gates": gates,
         "step": next((n for n, x in enumerate(gates) if x["state"] in ("bad", "open") and x.get("button")), None),
         "report": "\n".join([f"**Watchdawg**: {head}" + (f", {touches}" if touches else ""), *(f"- [{SIGNS[x['state']]}] {x['title']}: {x['text']}" for x in gates)]),
         "fix": [root, [k for k, _ in left[:MOST_POINTS]]], "caught": (sum(known.values()), sum(min(n, now[k]) for k, n in known.items())),
@@ -313,7 +315,7 @@ def read(files, unread_, more, from_, where):
     why = f". Unread lines touch {kinds}" if risky else "" if wanted else f". A small change, but it touches {kinds}" if sore else ". A small change, and nothing in it that looks sensitive"
     if more:
         why += f". {count(more, 'more file')} weren't counted"
-    return {"title": "Review", "state": "open" if wanted else "idle", "brief": (f"{kinds}: " if risky else "") + f"{total - left} of {total} lines read" if wanted or left < total else "",
+    return {"title": "Review", "state": "open" if wanted else "idle", "brief": (f"{kinds}: " if risky else "") + f"{total - left}/{total} reviewed" if wanted or left < total else "",
             "text": f"{total - left} of {count(total, 'changed line')} read by a reviewer{why}", "button": "Review", "command": "watchdawg:review",
             "args": where.task(*[f"review what changed since commit {from_}" if from_ != "nothing" else "review all of this project with `scope --all .`, because it had no commit when this began"] * bool(from_))}
 

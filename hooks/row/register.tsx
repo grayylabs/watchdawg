@@ -2,7 +2,7 @@
 // It listens to no tool call and sends nothing anywhere. Switched off, it does nothing at all.
 
 import { atom, read, update } from 'claude-code'
-import type { EngineInterface, Register } from 'claude-code'
+import type { EngineInterface, Register, RenderChildren } from 'claude-code'
 
 import type { Board, Gate, Step } from './types'
 
@@ -11,7 +11,11 @@ const isOpen = atom({ plugin: 'watchdawg', key: 'isOpen' } as const, false)
 const isWorking = atom({ plugin: 'watchdawg', key: 'isWorking' } as const, false)
 const at = atom({ plugin: 'watchdawg', key: 'at' } as const, '') // the project that the user chose to look at, by its folder
 
+const SIDE = { sign: 2, title: 10 } as const // columns, so that the texts begin below each other. Behaviour is the longest title
 const SHOW = 'watchdawg-row'
+// assets/icon.svg with heavier lines: at this size its own ones are thinner than a pixel. A terminal draws no pictures, so there it's only the sunglasses
+const LOGO = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024"><rect width="1024" height="1024" rx="224" fill="#3a3a3a"/><g transform="translate(512 512) scale(1.8) translate(-245 -240)" fill="#fff" stroke="#fff"><path fill="none" stroke-width="36" d="M245 146Q282 146 304 138L366 26Q400 96 404 196Q416 250 392 298L330 342L326 400Q312 452 245 454Q178 452 164 400L160 342L98 298Q74 250 86 196Q90 96 124 26L186 138Q208 146 245 146Z"/><path stroke-width="8" d="M264 212Q324 200 380 213Q387 262 358 288Q328 308 298 290Q270 268 264 212ZM226 212Q166 200 110 213Q103 262 132 288Q162 308 192 290Q220 268 226 212ZM208 356Q245 344 282 356Q280 382 245 398Q210 382 208 356Z"/><path stroke-width="24" d="M108 212H382"/></g></svg>'
+const GLASSES = '⌐■-■'
 const LEVELS = ['off', 'on', 'strict'] as const
 const SIGN = { good: '✓', bad: '✗', open: '○', idle: '·' } as const
 const COLOR = { good: 'success', bad: 'error', open: 'warning', idle: 'inactive' } as const
@@ -105,6 +109,7 @@ export const register: Register = (on, options) => {
     if (!now || now.hidden || !isDrawn) return next(e)
 
     const { Box, Button, Text } = $.ui.resolve(e)
+    const Svg = e.surface === 'terminal' ? null : $.ui.resolve(e).Svg
     const works = await read($, isWorking)
     const open = await read($, isOpen)
     const chosen = await read($, at)
@@ -128,62 +133,92 @@ export const register: Register = (on, options) => {
     }
     const press = (what: Step, key: string, isMain = false) =>
       what.button && !works ? <Button key={key} variant={isMain ? 'primary' : 'secondary'} label={what.button} onPress={go(what)} /> : null
-    const does = (key: string, label: string, act: () => unknown) => <Button key={key} dimColor label={label} onPress={act} />
+    const does = (key: string, label: string, act: () => unknown) => <Button key={key} plain dimColor label={label} onPress={act} />
     const copy = async () => {
       const { isCopied } = await $.ui.copy({ text: project?.report ?? '', surface: e.surface })
       $.ui.toast(isCopied ? 'Copied, for your pull request' : 'This app took no copy')
     }
-    const toggle = does('details', open ? 'Less' : 'Details', async () => {
+    const toggle = does('details', open ? 'Less ▼' : 'More ▲', async () => {
       await update($, at, () => '')
       await update($, isOpen, (x) => !x)
     })
+    const isPhone = e.surface === 'mobile' // too narrow for the name beside the logo, and for the buttons beside a long text
+    /** What is said on the left, and the buttons always at the same place on the right. A terminal counts in columns, every other app fills its width by itself. */
+    const across = (said: RenderChildren[], buttons: RenderChildren[]) => (
+      <Box columnGap="md" alignItems="center" justifyContent="flex-end" flexWrap={isPhone ? 'wrap' : 'nowrap'} width={e.surface === 'terminal' ? e.props?.bodyColumns : '100%'}>
+        <Box flexGrow={1} flexShrink={1} alignItems="center" columnGap="md">{said}</Box>
+        <Box flexShrink={0} columnGap="md">{buttons}</Box>
+      </Box>
+    )
+    const name = (
+      <Box columnGap="sm" alignItems="center" flexShrink={0}>
+        {Svg ? <Svg source={LOGO} alt={isPhone ? 'Watchdawg' : ' '} width={20} height={20} /> : <Text>{GLASSES}</Text>}
+        {isPhone ? null : <Text bold>Watchdawg</Text>}
+      </Box>
+    )
     const line = (gate: Gate, n: number) => (
       <Box key={gate.title} flexDirection="column">
-        <Box gap="sm" flexWrap="wrap">
-          <Text color={COLOR[gate.state]}>{SIGN[gate.state]}</Text>
-          <Text bold>{gate.title}</Text>
-          <Text dimColor={gate.state === 'idle'}>{gate.text}</Text>
-          {gate.state === 'good' ? null : press(gate, `do:${n}`, n === project?.step)}
-          {gate.leave && !works ? does(`leave:${n}`, gate.leave, () => refresh($, { do: 'leave', gate: gate.title, root: project?.root })) : null}
-        </Box>
+        {across(
+          [
+            <Box>
+              <Box width={SIDE.sign} flexShrink={0}><Text color={COLOR[gate.state]}>{SIGN[gate.state]}</Text></Box>
+              <Box width={SIDE.title} flexShrink={0}><Text bold>{gate.title}</Text></Box>
+              <Box flexShrink={1}><Text dimColor={gate.state === 'idle'}>{gate.text}</Text></Box>
+            </Box>,
+          ],
+          [
+            gate.state === 'good' ? null : press(gate, `do:${n}`, n === project?.step),
+            gate.leave && !works ? does(`leave:${n}`, gate.leave, () => refresh($, { do: 'leave', gate: gate.title, root: project?.root })) : null,
+          ],
+        )}
         {(gate.lines ?? []).map((x, i) => (
-          <Text key={`${n}:${i}`} dimColor wrap="truncate-end">{`   ${x}`}</Text>
+          <Box key={`${n}:${i}`} paddingLeft={SIDE.sign + SIDE.title}><Text dimColor wrap="truncate-end">{x}</Text></Box>
         ))}
       </Box>
     )
+    /** Only what is wrong speaks up. The rest is there for whoever looks. */
+    const chip = (gate: Gate) =>
+      gate.state === 'bad' ? (
+        <Text key={gate.title} color="error">{`${SIGN.bad} ${gate.brief}`}</Text>
+      ) : (
+        <Text key={gate.title}><Text color={COLOR[gate.state]}>{SIGN[gate.state]}</Text><Text dimColor>{` ${gate.brief}`}</Text></Text>
+      )
 
     if (!open)
-      return (
-        <Box gap="sm" flexWrap="wrap">
-          <Text dimColor>Watchdawg</Text>
-          <Text>{works ? 'Watching while the agent works' : (project?.text ?? now.text)}</Text>
-          {works ? null : project?.gates.filter((x) => x.brief).map((x) => <Text key={x.title} color={COLOR[x.state]}>{`${SIGN[x.state]} ${x.brief}`}</Text>)}
-          {step ? press(step, 'go', true) : null}
-          {toggle}
-        </Box>
+      return across(
+        [
+          name,
+          <Box flexShrink={1} flexWrap="wrap" columnGap="md">
+            <Text>{works ? 'Watching while the agent works' : (project?.text ?? now.text)}</Text>
+            {works ? null : (project?.gates ?? []).filter((x) => x.brief).map(chip)}
+          </Box>,
+        ],
+        [step ? press(step, 'go', true) : null, toggle],
       )
     return (
       <Box flexDirection="column">
-        <Box gap="sm" flexWrap="wrap">
-          <Text dimColor>Watchdawg</Text>
-          <Text>{works ? 'Watching while the agent works. This is how it was before' : (project?.about ?? now.text)}</Text>
-          {now.projects.length > 1 ? does('next', `Next project (${place + 1} of ${now.projects.length})`, () => update($, at, () => now.projects[(place + 1) % now.projects.length]?.root ?? '')) : null}
-          {toggle}
-        </Box>
+        {across(
+          [name, <Text>{works ? 'Watching while the agent works. This is how it was before' : (project?.about ?? now.text)}</Text>],
+          [now.projects.length > 1 ? does('next', `Next project (${place + 1} of ${now.projects.length})`, () => update($, at, () => now.projects[(place + 1) % now.projects.length]?.root ?? '')) : null, toggle],
+        )}
         {project?.gates.map(line)}
         {now.caught ? <Text dimColor>{now.caught}</Text> : null}
-        <Box gap="sm" flexWrap="wrap">
-          <Text dimColor>Look closely</Text>
-          {LEVELS.map((x) => (
-            <Button key={x} variant={x === now.level ? 'primary' : 'secondary'} label={x} onPress={() => refresh($, { do: x })} />
-          ))}
-          {now.more.map((x) => press(x, `more:${x.button}`))}
-          {project ? does('copy', 'Copy', copy) : null}
-          {project && !works ? does('fresh', 'Start fresh', () => refresh($, { do: 'fresh', root: project.root })) : null}
-          {does('hide', 'Hide', async () => {
-            if ((await refresh($, { do: 'hide' }))?.hidden) $.ui.toast(`/${SHOW} brings it back`)
-          })}
-        </Box>
+        {across(
+          [
+            <Text dimColor>Look closely</Text>,
+            <Box columnGap="sm">
+              {LEVELS.map((x) => (x === now.level ? <Button key={x} variant="primary" label={x} onPress={() => refresh($, { do: x })} /> : does(x, x, () => refresh($, { do: x }))))}
+            </Box>,
+          ],
+          [
+            now.more.map((x) => press(x, `more:${x.button}`)),
+            project ? does('copy', 'Copy', copy) : null,
+            project && !works ? does('fresh', 'Start fresh', () => refresh($, { do: 'fresh', root: project.root })) : null,
+            does('hide', 'Hide', async () => {
+              if ((await refresh($, { do: 'hide' }))?.hidden) $.ui.toast(`/${SHOW} brings it back`)
+            }),
+          ],
+        )}
       </Box>
     )
   })

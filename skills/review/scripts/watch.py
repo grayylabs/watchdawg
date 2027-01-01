@@ -815,7 +815,7 @@ def settle(memory, left, risky, changes, grown):
         said.append(f"Watchdawg: {Path(data['plain']).name} isn't under git, so there only the rules apply and nothing is checked. In a project with git it looks at each change.")
         data["warned"].append(data["plain"])
     for root in dict.fromkeys(x for x in data["loosened"] if x in data["held"]):
-        how = "open the details of the row above the prompt and press Accept" if data["drawn"] and not data["hidden"] else "use `/watchdawg:watch accept`, or begin a new session"
+        how = "press More and then Accept in the row above the prompt" if data["drawn"] and not data["hidden"] else "use `/watchdawg:watch accept`, or begin a new session"
         said.append(f"Watchdawg: {RULES} in {Path(root).name} asks for less than before the agent worked: {', '.join(data['held'][root]['what'])}. The old rules hold until you accept it. For that, {how}.")
     data["loosened"] = []
     odd = [x for x in data["warned"] if x.startswith(RULES)]

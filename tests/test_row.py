@@ -27,6 +27,11 @@ class Row(Session):
         """The project that the row is about."""
         return (self.row(**more)["projects"] or [None])[0]
 
+    @staticmethod
+    def changed(project):
+        """How much changed, and in how many files. The short row leaves the files out."""
+        return project["about"].partition(": ")[2].partition(". It touches")[0]
+
     def gate(self, title, project=None):
         return next((x for x in (project or self.one() or {"gates": []})["gates"] if x["title"] == title), None)
 
@@ -96,7 +101,7 @@ class Row(Session):
         self.ask("let people pay")
         self.edit("pay.py", GOOD)
         one = self.done()["projects"][0]
-        self.assertEqual((one["text"], one["name"], one["step"]), ("+2 −0 in 1 file", "", None))
+        self.assertEqual((one["text"], one["name"], one["step"]), ("+2 −0", "", None))
         self.assertEqual([(x["title"], x["state"]) for x in one["gates"]], [("Points", "good"), ("Checks", "idle"), ("Review", "idle")])
         self.assertRegex(one["about"], r"^Since \d\d:\d\d: \+2 −0 in 1 file$")
 
@@ -110,7 +115,7 @@ class Row(Session):
         one = board["projects"][0]
         lines = sum(map(int, re.findall(r"[+−](\d+)", one["text"])))
         self.assertEqual([(x["title"], x["state"], x["brief"], x["button"]) for x in one["gates"]],
-                         [("Points", "bad", "1 point", "Fix"), ("Checks", "open", "not checked", "Run checks"), ("Review", "open", f"money: 0 of {lines} lines read", "Review"), ("Behaviour", "open", "not compared", "Prove")])
+                         [("Points", "bad", "1 point", "Fix"), ("Checks", "open", "not checked", "Run checks"), ("Review", "open", f"money: 0/{lines} reviewed", "Review"), ("Behaviour", "open", "not compared", "Prove")])
         self.assertIn("It touches money", one["about"])
         self.assertEqual([x.split(" ")[0] for x in one["gates"][0]["lines"]], ["billing.py:52"])
         self.assertIn("- [ ] Checks: No check was seen to pass", one["report"])
@@ -312,7 +317,7 @@ class Row(Session):
         self.edit("billing.py", LONG)
         self.done()
         gate = self.gate("Review")
-        self.assertEqual((self.button(), gate["command"], gate["brief"], gate["args"]), ("Review", "watchdawg:review", "money: 0 of 48 lines read", ""))
+        self.assertEqual((self.button(), gate["command"], gate["brief"], gate["args"]), ("Review", "watchdawg:review", "money: 0/48 reviewed", ""))
         self.ask("/watchdawg:review")
         self.review()
         self.done()
@@ -324,15 +329,15 @@ class Row(Session):
         self.watchdawg("scope")
         self.watchdawg("brief", "--about", "x")  # the task is written, and nobody has answered
         self.done()
-        self.assertEqual(self.gate("Review")["brief"], "money: 0 of 48 lines read")
+        self.assertEqual(self.gate("Review")["brief"], "money: 0/48 reviewed")
         self.read()
         self.assertEqual(self.gate("Review")["state"], "good")
         self.later(lambda: self.edit("billing.py", LONG + MORE))
         for _ in range(2):
-            self.assertEqual((self.gate("Review")["state"], self.gate("Review")["brief"]), ("open", "money: 48 of 96 lines read"))
+            self.assertEqual((self.gate("Review")["state"], self.gate("Review")["brief"]), ("open", "money: 48/96 reviewed"))
             self.watchdawg("scope")  # it lists the new lines, and nobody has read them
         self.later(lambda: self.edit("billing.py", LONG + "X = 1\n"))
-        self.assertEqual((self.gate("Review")["state"], self.gate("Review")["brief"]), ("idle", "48 of 49 lines read"))
+        self.assertEqual((self.gate("Review")["state"], self.gate("Review")["brief"]), ("idle", "48/49 reviewed"))
 
     def test_the_user_is_not_sent_to_a_review_that_was_done(self):
         self.ask("add parts")
@@ -359,7 +364,7 @@ class Row(Session):
         self.done()
         self.assertEqual(self.gate("Review")["state"], "good")  # what is gone before the review is no part of it
         self.later(lambda: self.run_("rm old.py", act=(self.root / "old.py").unlink))
-        self.assertEqual(self.gate("Review")["brief"], "48 of 96 lines read")  # and what goes after it is new
+        self.assertEqual(self.gate("Review")["brief"], "48/96 reviewed")  # and what goes after it is new
 
     def test_an_earlier_review_is_not_forgotten(self):
         self.git("branch", "-M", "main")
@@ -371,7 +376,7 @@ class Row(Session):
         self.ask("and more")
         self.edit("invoice.py", MORE)
         self.done()
-        self.assertEqual(self.gate("Review")["brief"], "money: 48 of 96 lines read")
+        self.assertEqual(self.gate("Review")["brief"], "money: 48/96 reviewed")
         self.assertRegex(self.gate("Review")["args"], r"^Review what changed since commit [0-9a-f]{10}$")  # else only the uncommitted part would be read
         self.watchdawg("scope", "--fresh")
         self.read()
@@ -384,7 +389,7 @@ class Row(Session):
         self.review()
         self.run_("git add -f", act=lambda: self.git("add", "-f", ".watchdawg/run/scope.json"))
         self.done()
-        self.assertEqual(self.gate("Review")["brief"], "money: 0 of 48 lines read")
+        self.assertEqual(self.gate("Review")["brief"], "money: 0/48 reviewed")
 
     def test_broken_books_break_nothing(self):
         self.ask("Refactor the billing")
@@ -413,7 +418,7 @@ class Row(Session):
         for command in ("watchdawg scope", "python3 watchdawg.py brief", "git commit -m 'watchdawg.py cover'"):
             self.run_(command)
         self.done()
-        self.assertEqual(self.gate("Review")["brief"], "money: 0 of 48 lines read")
+        self.assertEqual(self.gate("Review")["brief"], "money: 0/48 reviewed")
 
     # ---------------------------------------------------------------- the change itself
 
@@ -437,7 +442,7 @@ class Row(Session):
         self.edit("parts.py", LONG)
         self.done()
         self.later(lambda: self.edit("parts.py", MORE))
-        self.assertEqual(self.one()["text"], "+48 −0 in 1 file")
+        self.assertEqual(self.changed(self.one()), "+48 −0 in 1 file")
 
     def test_a_new_start(self):
         self.ask("Refactor the billing")
@@ -447,12 +452,12 @@ class Row(Session):
         self.ask("go on")
         self.edit("notes.py", GOOD)
         self.done()
-        self.assertEqual((self.one()["text"], self.one()["step"]), ("+2 −0 in 1 file", None))
+        self.assertEqual((self.changed(self.one()), self.one()["step"]), ("+2 −0 in 1 file", None))
 
     def test_a_stopped_turn_counts_too(self):
         self.ask("add parts")
         self.edit("billing.py", LONG)
-        self.assertEqual(self.row(ended="aborted")["projects"][0]["text"], "+48 −0 in 1 file")  # no Stop hook runs then
+        self.assertEqual(self.changed(self.row(ended="aborted")["projects"][0]), "+48 −0 in 1 file")  # no Stop hook runs then
 
     def test_a_beginning_that_git_has_lost(self):
         self.ask("add parts")
@@ -464,7 +469,7 @@ class Row(Session):
             file.write_text(json.dumps(data))
         self.assertEqual(self.row()["projects"], [])
         self.later(lambda: self.edit("notes.py", GOOD))
-        self.assertEqual(self.one()["text"], "+2 −0 in 1 file")
+        self.assertEqual(self.changed(self.one()), "+2 −0 in 1 file")
 
     @unittest.skipIf(os.name == "nt" or hasattr(os, "getuid") and os.getuid() == 0, "here every file can be read")
     def test_a_file_that_can_not_be_read_breaks_nothing(self):
@@ -697,7 +702,7 @@ class Row(Session):
         self.done()
         self.assertEqual(self.row(do="hide"), {"hidden": True})
         self.assertEqual(self.later(), {"hidden": True})
-        self.assertEqual(self.row(do="show")["projects"][0]["text"], "+48 −0 in 1 file")
+        self.assertEqual(self.changed(self.row(do="show")["projects"][0]), "+48 −0 in 1 file")
 
     def test_what_came_after_the_hold_up_is_told_too(self):
         self.write("test_pay.py", UNTESTED)
@@ -807,7 +812,7 @@ class Row(Session):
         self.watchdawg("scope", "HEAD")
         self.read()
         self.done()
-        self.assertEqual(self.gate("Review")["brief"], "money: 1 of 49 lines read")
+        self.assertEqual(self.gate("Review")["brief"], "money: 1/49 reviewed")
 
     def test_files_that_were_moved_can_be_read(self):
         for i in range(10):
@@ -827,7 +832,7 @@ class Row(Session):
         self.done()
         self.assertEqual(self.gate("Review")["state"], "good")
         self.later(lambda: self.edit("billing.py", LONG))
-        self.assertEqual(self.gate("Review")["brief"], "48 of 50 lines read")
+        self.assertEqual(self.gate("Review")["brief"], "48/50 reviewed")
 
     def test_two_reviews_in_one_turn(self):
         self.ask("add parts")
@@ -992,7 +997,7 @@ class Row(Session):
         self.row(do="on")
         self.edit("billing.py", LONG)
         self.done()
-        self.assertEqual(self.one()["text"], "+48 −0 in 1 file")
+        self.assertEqual(self.changed(self.one()), "+48 −0 in 1 file")
 
     def test_the_level_of_the_project_comes_back(self):
         self.write(".watchdawg/RULES.md", "Watch: strict\n")
@@ -1009,7 +1014,7 @@ class Row(Session):
         self.ask("go on")
         self.edit("billing.py", LONG)
         self.done()
-        self.assertEqual(self.one()["text"], "+48 −0 in 1 file")
+        self.assertEqual(self.changed(self.one()), "+48 −0 in 1 file")
 
     def test_a_row_without_an_answer_from_git_ends_nothing(self):
         self.ask("add parts")
@@ -1097,12 +1102,12 @@ class Row(Session):
         self.row(drawn=True)
         self.ask("go on")
         self.loosen("Watch: off\nAsk: off\n")
-        self.assertIn("press Accept", self.stop()["systemMessage"])
+        self.assertIn("press More and then Accept", self.stop()["systemMessage"])
         self.row(do="hide")
         self.ask("go on")
         self.loosen("Watch: off\nAsk: off\n- never `x`: no\n")
         self.loosen()
-        self.assertNotIn("press Accept", str(self.stop()))
+        self.assertNotIn("press More and then Accept", str(self.stop()))
 
     def test_helpers_get_the_rules_while_it_is_held(self):
         self.ask("work on it")
@@ -1162,7 +1167,7 @@ class Row(Session):
         self.ask("go on")
         self.edit("notes.py", GOOD)
         self.done()
-        self.assertEqual(self.one()["text"], "+2 −0 in 1 file")
+        self.assertEqual(self.changed(self.one()), "+2 −0 in 1 file")
         self.assertEqual(self.gate("Review")["args"], "")
 
     def test_their_work_beside_ours(self):
@@ -1184,7 +1189,7 @@ class Row(Session):
                     self.git("stash", "pop", "-q")
                 self.run_({"git pull": "git pull --autostash", "a script": "./update.sh"}[how], act=come) if how != "the user's own terminal" else come()
                 self.done()
-                self.assertEqual(self.one()["text"], "+1 −1 in 1 file")
+                self.assertEqual(self.changed(self.one()), "+1 −1 in 1 file")
 
     def test_their_work_on_top_of_what_lay_there_uncommitted(self):
         self.begin_with({"a.py": "top = 1\n" + LONG + "end = 1\n"})
@@ -1196,7 +1201,7 @@ class Row(Session):
         self.git("merge", "-q", "theirs")
         self.git("stash", "pop", "-q")
         self.done()
-        self.assertEqual(self.one()["text"], "+2 −0 in 1 file")
+        self.assertEqual(self.changed(self.one()), "+2 −0 in 1 file")
 
     def test_a_conflict_counts_what_solved_it(self):
         self.begin_with({"a.py": "x = 1\n"})
@@ -1208,10 +1213,10 @@ class Row(Session):
             self.git("merge", "theirs")
         self.edit("a.py", "x = 5\n")
         self.done()
-        self.assertEqual(self.one()["text"], "+1 −1 in 1 file")  # in the middle of the merge
+        self.assertEqual(self.changed(self.one()), "+1 −1 in 1 file")  # in the middle of the merge
         self.run_("git commit", act=lambda: self.commit("Merge"))
         self.done()
-        self.assertEqual(self.one()["text"], "+1 −1 in 1 file")
+        self.assertEqual(self.changed(self.one()), "+1 −1 in 1 file")
         self.assertIn("review what changed since commit " + self.git("rev-parse", "theirs")[:10], self.gate("Review")["args"].lower())
 
     def test_another_branch_is_no_work(self):
@@ -1238,10 +1243,10 @@ class Row(Session):
         self.git("add", "notes.py")
         self.git("commit", "-q", "--amend", "--no-edit")
         self.done()
-        self.assertEqual(self.one()["text"], "+2 −0 in 1 file")
+        self.assertEqual(self.changed(self.one()), "+2 −0 in 1 file")
         self.git("rebase", "-q", "theirs")
         self.done()
-        self.assertEqual(self.one()["text"], "+2 −0 in 1 file")
+        self.assertEqual(self.changed(self.one()), "+2 −0 in 1 file")
 
     def test_who_made_a_commit(self):
         self.begin_with({"a.py": "x = 1\n"})
@@ -1253,7 +1258,7 @@ class Row(Session):
         self.git("add", "-A")
         self.git("-c", "user.email=agent@example.com", "commit", "-qm", "By the agent, under another name")
         self.done()
-        self.assertEqual(self.one()["text"], "+2 −0 in 1 file")
+        self.assertEqual(self.changed(self.one()), "+2 −0 in 1 file")
 
     def test_somebody_goes_on_from_our_work(self):
         """Their commit lies on ours. Ours still counts, and a review or a proof begins before all of it."""
@@ -1266,7 +1271,7 @@ class Row(Session):
         self.theirs({"a.py": "top = 2\n" + LONG + "end = 2\n", "billing.py": LONG + "\n\nEND = 1\n", "c.py": LONG}, who="else@example.com")
         self.git("merge", "-q", "--ff-only", "theirs")
         self.done()
-        self.assertEqual(self.one()["text"], "+52 −1 in 2 files")
+        self.assertEqual(self.changed(self.one()), "+52 −1 in 2 files")
         self.assertIn("since commit " + before, self.gate("Review")["args"])
         self.assertIn("is commit " + before, self.gate("Behaviour")["args"])
 
@@ -1279,7 +1284,7 @@ class Row(Session):
         for name in ("one", "two"):
             self.git("merge", "-q", name)
         self.done()
-        self.assertEqual(self.one()["text"], "+2 −0 in 1 file")
+        self.assertEqual(self.changed(self.one()), "+2 −0 in 1 file")
 
     def test_what_was_only_carried_here_belongs_to_whoever_wrote_it(self):
         who = "else@example.com"
@@ -1299,7 +1304,7 @@ class Row(Session):
                     self.git("checkout", "-q", how + "-theirs")
                     self.git("rebase", "-q", "main")
                 self.done()
-                self.assertEqual(self.one()["text"], "+2 −0 in 1 file")
+                self.assertEqual(self.changed(self.one()), "+2 −0 in 1 file")
 
     def test_a_commit_that_is_taken_back_into_the_folder_is_no_new_work(self):
         self.begin_with({"a.py": "x = 1\n"})
@@ -1313,7 +1318,7 @@ class Row(Session):
                 self.edit("notes.py", GOOD + f"\nHOW = '{how}'\n")
                 self.git("reset", "-q", how, "HEAD~1")
                 self.done()
-                self.assertRegex(self.one()["text"], "in 1 file$")
+                self.assertRegex(self.changed(self.one()), "in 1 file$")
                 self.git("add", "-A")
                 self.commit("Done")
 
@@ -1331,7 +1336,7 @@ class Row(Session):
         self.git("worktree", "remove", "--force", str(away))
         self.git("merge", "-q", "--ff-only", "site")
         self.done()
-        self.assertEqual(self.one()["text"], "+2 −0 in 1 file")
+        self.assertEqual(self.changed(self.one()), "+2 −0 in 1 file")
 
     def test_git_is_asked_who_commits_here(self):
         self.git("config", "user.email", "T@example.com")
@@ -1341,7 +1346,7 @@ class Row(Session):
         self.theirs({"b.py": LONG}, when="2099-01-01T00:00:00Z", who="t@example.com")  # by this user, in another folder, while the session goes on
         self.git("merge", "-q", "--ff-only", "theirs")
         self.done()
-        self.assertEqual(self.one()["text"], "+50 −0 in 2 files")
+        self.assertEqual(self.changed(self.one()), "+50 −0 in 2 files")
 
     def test_many_files_on_another_branch_take_no_time(self):
         self.begin_with({f"a{n}.py": LONG for n in range(120)})
@@ -1350,7 +1355,7 @@ class Row(Session):
         self.edit("notes.py", GOOD)
         self.git("checkout", "-q", "theirs")
         began = time.time()
-        self.assertEqual(self.done()["projects"][0]["text"], "+2 −0 in 1 file")
+        self.assertEqual(self.changed(self.done()["projects"][0]), "+2 −0 in 1 file")
         self.assertLess(time.time() - began, 6)
 
     def test_own_work_that_comes_back_by_a_merge_is_counted(self):
@@ -1362,7 +1367,7 @@ class Row(Session):
         self.run_("git checkout main", act=lambda: self.git("checkout", "-q", "main"))
         self.run_("git merge own", act=lambda: self.git("merge", "-q", "own"))
         self.done()
-        self.assertEqual(self.one()["text"], "+48 −0 in 1 file")
+        self.assertEqual(self.changed(self.one()), "+48 −0 in 1 file")
 
     def test_notes_of_another_shape_are_begun_anew(self):
         self.ask("let people pay")
@@ -1373,7 +1378,7 @@ class Row(Session):
         self.assertEqual(self.row()["projects"], [])
         self.edit("till.py", GOOD)
         self.done()
-        self.assertEqual(self.one()["text"], "+2 −0 in 1 file")
+        self.assertEqual(self.changed(self.one()), "+2 −0 in 1 file")
 
     def test_a_secret_in_a_command_is_kept_nowhere(self):
         self.ask("let people pay")
@@ -1576,7 +1581,7 @@ class Row(Session):
         self.ask("take the old login out")
         self.run_("rm auth.py", act=(self.root / "auth.py").unlink)
         self.assertIn("/watchdawg:review", str(self.stop()) + str(self.stop(again=True)))
-        self.assertEqual((self.gate("Review")["state"], self.gate("Review")["brief"]), ("open", "sign-in and permissions: 0 of 48 lines read"))
+        self.assertEqual((self.gate("Review")["state"], self.gate("Review")["brief"]), ("open", "sign-in and permissions: 0/48 reviewed"))
 
     def test_the_row_can_be_put_away_while_fix_works(self):
         self.ask("let people pay")
@@ -1614,7 +1619,7 @@ class Row(Session):
         self.edit_at(other / "notes.py", GOOD)
         self.git("merge", "-q", "theirs", cwd=other)
         self.done()
-        self.assertEqual([x["text"] for x in self.row()["projects"]], ["+2 −0 in 1 file, in long"])
+        self.assertEqual([self.changed(x) for x in self.row()["projects"]], ["+2 −0 in 1 file, in long"])
 
     def test_notes_from_an_older_version_break_nothing(self):
         self.ask("let people pay")

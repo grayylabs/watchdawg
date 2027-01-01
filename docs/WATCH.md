@@ -28,19 +28,19 @@ The watching needs nobody to remember it. A review or a proof does. So Claude Co
 changed since the session began, how far you can trust it, and a button for the next step.
 
 ```
-Watchdawg  +56 −2 in 1 file  ✗ 1 point  ○ not checked  ○ money: 0 of 58 lines read  ○ not compared  [ Fix ] [ Details ]
+⌐■-■ Watchdawg  +56 −2  ✗ 1 point  ○ not checked  ○ money: 0/58 reviewed  ○ not compared    [ Fix ]  More ▲
 ```
 
-**Details** opens the whole list:
+That's how a terminal shows it. The apps draw the logo in the place of the sunglasses. **More ▲** opens the whole list:
 
 ```
-Watchdawg  Since 08:39: +53 −2 in 1 file. It touches money  [ Less ]
-✓ Points     Nothing that has to be put right
-✓ Checks     `test_billing.py` passed after the last change
-○ Review     0 of 55 changed lines read by a reviewer. Unread lines touch money  [ Review ]
-○ Behaviour  Cleaned up, but not compared with how it worked before  [ Prove ]
+⌐■-■ Watchdawg  Since 08:39: +53 −2 in 1 file. It touches money                                Less ▼
+✓ Points    Nothing that has to be put right
+✓ Checks    `test_billing.py` passed after the last change
+○ Review    0 of 55 changed lines read by a reviewer. Unread lines touch money             [ Review ]
+○ Behaviour Cleaned up, but not compared with how it worked before             [ Prove ]  Leave as is
 14 things pointed out to the agent, 1 put right
-Look closely [ off ] [ on ] [ strict ]  [ Improve ] [ Copy ] [ Start fresh ] [ Hide ]
+Look closely  off [ on ] strict                           [ Improve ]  Copy  Start fresh  Hide
 ```
 
 | Line | ✓ | ✗ or ○ | Its button |
@@ -54,7 +54,7 @@ Look closely [ off ] [ on ] [ strict ]  [ Improve ] [ Copy ] [ Start fresh ] [ H
 
 A line with a dot needs no step now. **Leave as is** settles a line yourself: a fault that may stay, a check that failed
 for another reason, a difference that was meant, a clean-up that needs no proof. The row suggests the first step that is
-open, and you can take any other in the details.
+open, and you can take any other under **More ▲**.
 
 A failed check is settled only by the same command, or by the same one without the names of files: `pytest` settles
 `pytest tests/test_a.py`, but `pytest -k pay` doesn't settle `pytest`, and `npx jest` doesn't settle `npm test`. Watchdawg doesn't
@@ -168,7 +168,7 @@ in `.gitignore`, and what stands behind the colon is what the agent is told.
 
 The file is read when the work on a request begins. If it asks for less at the end than at the beginning, the old rules go
 on, and you hear about it. Who changed it nobody can tell from here: it may have been the agent, you, or `git pull`. Press
-**Accept** in the details of the row if you want it so. Without the row: `/watchdawg:watch accept`, or a new session. What you
+**Accept** under **More ▲** in the row if you want it so. Without the row: `/watchdawg:watch accept`, or a new session. What you
 name in that command yourself (`/watchdawg:watch off`) needs no second yes. What you change between two requests holds at once,
 unless you stopped the agent before it was done.
 
