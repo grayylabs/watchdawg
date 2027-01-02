@@ -22,7 +22,7 @@ ROUNDS = 4  # of repairs. After that it's for the user to say whether to go on
 MANY = 4  # files of code. From here on it pays to let somebody else read the plan
 OPEN = re.compile(r"\b(tbd|to ?do|to be (decided|defined|determined)|decide later|figure out|(as|if|where|when) (needed|necessary|appropriate|required)|appropriately|somehow|some kind of|and so on|or similar|etc)\b", re.I)
 TEXTS = set(".json .md .mdx .yml .yaml .toml .ini .cfg .txt .css .scss .html .xml .prisma .graphql .proto .tf".split())
-NO = re.compile(r"\W*((none|nothing|no|n/?a)\b[^?]*)?$", re.I)  # "- none", "- No open questions."
+NO = re.compile(r"\W*((none|nothing|n/?a)\s*([^\w\s?][^?]*)?|no\b([^\w?]+\w+){0,2}[^\w?]*|(none|nothing)\b(?!\W+of\b)([^\w?]+\w+){0,3}[^\w?]*|no( \w+){0,2} questions?\b([^\w?]+\w+){0,6}[^\w?]*)?$", re.I)  # "- none", "- No open questions left.", and not "- No refund after 30 days, I assumed. Does that hold" or "- None of it is decided"
 VERBS = {"change": "change", "modify": "change", "edit": "change", "create": "create", "add": "create", "new": "create", "delete": "delete", "remove": "delete"}
 
 Plan = namedtuple("Plan", "goal asked done changes uses odd open")
@@ -65,12 +65,12 @@ def parse(text):
     asked = re.search(r"(?mis)^\W*asked\b\W*?:(.*?)(?=^#|\Z)", text)
     done = []
     for row in bullets(parts.get("done when", "")):
-        m = re.match(r"(\d+)[.)] (.*)", row)
-        if m:
-            what, _, check = re.sub(r"(?i)\bcheck(ed by)?\s*:", "\0", m[2], count=1).partition("\0")
-            done.append(Done(int(m[1]), what.strip(), check.strip()))
+        number, what = re.match(r"(?:(\d+)[.)]|[-*+]) (.*)", row).groups()
+        what, _, check = re.sub(r"(?i)\bcheck(ed by)?\s*:", "\0", what, count=1).partition("\0")
+        done.append(Done(int(number or 0), what.strip(), check.strip()))
     changes, odd = [], []
-    for row in bullets(parts.get("changes", "")):
+    # A file that stands further in, below another one, is one of its own too. "remove `old.py` from the imports" is none
+    for row in bullets(re.sub(r"(?m)^[ \t]+(?=[-*+] \W*(\w+)\W*?\s`([^`]+)`[ \t]*(:|$))", lambda m: "" if m[1].lower() in VERBS and is_file(m[2]) else m[0], parts.get("changes", ""))):
         m = re.match(r"[-*+] \W*(\w+)\W*?\s`([^`]+)`((?:`[^`]+`|[^`:])*)(.*)", row)
         if m and m[1].lower() in VERBS:
             changes.append(Change(VERBS[m[1].lower()], re.sub(r"^(\./)+", "", m[2].strip()), names(m[3] + m[4]), [x.strip() for x in spans(m[3])]))
@@ -93,9 +93,11 @@ def problems(repo, project, plan, before):
     if not plan.done:
         yield "WRONG", "`## Done when` has no numbered point that one could check"
     for x in plan.done:
-        if not x.check:
+        if not x.number:
+            yield "WRONG", f"`{look.clean(x.text, 80)}` stands under `## Done when` without a number, and by that the report has to answer it"
+        elif not x.check:
             yield "WRONG", f"{x.number}. says not how one would see it. Write `Check: …` behind it, a command or what to look at"
-    twice = {x.number for x in plan.done if sum(y.number == x.number for y in plan.done) > 1}
+    twice = {x.number for x in plan.done if x.number and sum(y.number == x.number for y in plan.done) > 1}
     for n in sorted(twice):
         yield "WRONG", f"two points under `## Done when` have the number {n}"
     if not plan.changes:
@@ -109,14 +111,15 @@ def problems(repo, project, plan, before):
             yield "WRONG", f"the line for {look.shown(x.path)} names another file before its colon. Each file that changes gets a line of its own, and everything else stands behind the colon"
         elif x.verb == "create" and before(x.path):
             yield "WRONG", f"{look.shown(x.path)} is there already. Read it first: change it, or say why there have to be two"
-        elif x.verb != "create" and not before(x.path) and not project.exists(x.path):
+        elif x.verb != "create" and not project.exists(x.path) and (not before(x.path) or (repo.root / x.path).exists()):  # it may be there under other capitals, on a disk that finds it all the same
             yield "WRONG", f"{look.shown(x.path)} isn't there{project.hint(x.path)}"
     for path, called in plan.uses:
-        if path not in project.known:
+        place = path if project.exists(path) else f"node_modules/{path}"  # a part of a package
+        if not project.exists(place):  # git may ignore it, but there it is
             yield "WRONG", f"{look.shown(path)} isn't there{project.hint(path)}"
         else:
             for name in called:
-                if not re.search(rf"(?<![\w$]){re.escape(name)}(?![\w$])", project.text(path)):
+                if project.text(place) and not re.search(rf"(?<![\w$]){re.escape(name)}(?![\w$])", project.text(place)):  # a very large one isn't read
                     yield "WRONG", f"there is no `{name}` in {look.shown(path)}"
     yield from beside(repo, project, plan)
     for row in [*(f"{x.number}. {x.text} {x.check}" for x in plan.done), *plan.odd]:
@@ -193,11 +196,10 @@ def claim(repo, kept, begun):
 
 
 def lie(repo, version, paths, here=False):
-    """{path: its id} of these files and folders in a version. here: it is the version that lies in the folder now, so what git ignores is found there too."""
+    """{path: its mode and id} of these files and folders in a version. here: it is the version that lies in the folder now, so what git ignores is found there too."""
     wanted = {x.rstrip("/"): x for x in paths}
-    only = ["--", *wanted] if len(wanted) < 500 else ["-r"]  # a command can't take any number of names
-    rows = (x.partition("\t") for x in repo.git("ls-tree", "-z", "--full-tree", version, *only).split("\0") if x) if wanted else ()
-    found = {wanted[name]: about.split()[2] for about, _, name in rows if name in wanted}
+    rows = (x.partition("\t") for x in repo.git("ls-tree", "-r", "-t", "-z", "--full-tree", version).split("\0") if x) if wanted else ()  # asked for a folder and a file in it, git would leave out the folder
+    found = {wanted[name]: about for about, _, name in rows if name in wanted}
     unseen = [x for x in paths if here and x not in found and (repo.root / x).exists()]
     return {**found, **{x: f"ignored, {(repo.root / x).stat().st_mtime_ns}" for x in unseen}}
 
@@ -236,7 +238,7 @@ def plan(repo, args):
     file = repo.run / FILE
     if not file.is_file() or file.is_symlink():
         watchdawg.die(f"there is no plan yet. Write it to .watchdawg/run/{FILE}")
-    text = watchdawg.visible(file.read_text("utf-8", "replace")).strip() + "\n"
+    text = watchdawg.visible(file.read_text("utf-8-sig", "replace")).strip() + "\n"
     it, project, tree, head = parse(text), facts.Project(repo), repo.tree(), repo.commit("HEAD")
     # Another title alone makes no other plan, nor do other points alone. On another branch it's taken along
     known = {flat(x) for x in [*old["first"], *(x.text for x in parse(old["text"]).done)]} if old else set()
@@ -246,7 +248,7 @@ def plan(repo, args):
     # Files that came into the plan after the work had begun are held against how they were before it: as in the last commit, or as they lay there uncommitted
     uncommitted = () if same else repo.names(head or repo.nothing(), tree)
     loose = old["loose"] if same else {**dict.fromkeys(uncommitted, ""), **lie(repo, tree, uncommitted)}
-    then = {**(lie(repo, old["head"], paths) if same and old["head"] else lie(repo, tree, paths, True)), **{p: loose[p] for p in paths if p in loose}, **begin}
+    then = {**(lie(repo, old["head"] or repo.nothing(), paths) if same else lie(repo, tree, paths, True)), **{p: loose[p] for p in paths if p in loose}, **begin}
     before = lambda path: bool(then.get(path))  # noqa: E731
     found = list(problems(repo, project, it, before))
     print(f"Plan     {look.clean(it.goal, 200) or '(without a name)'}")
@@ -286,7 +288,7 @@ def task(repo, args):
     if args.readers != 1 or args.lens or args.only or args.portion or args.about:
         watchdawg.die("`brief plan` writes one task for one reader, so it takes nothing but --may-run")
     file = repo.run / FILE
-    if file.is_file() and watchdawg.visible(file.read_text("utf-8", "replace")).strip() != kept["text"].strip():
+    if file.is_file() and watchdawg.visible(file.read_text("utf-8-sig", "replace")).strip() != kept["text"].strip():
         watchdawg.die(f".watchdawg/run/{FILE} has changed since it was checked. Run `plan` first")
     mark = secrets.token_hex(4)
     may = "You may run what exists already, to see how it behaves. Work in a temporary folder outside the project.\n" if args.may_run else "Only read, run nothing.\n"
@@ -310,31 +312,46 @@ def changed(repo, old, new):
 
 
 def checked(repo, tree, own, without):
-    """(what fails on exactly this code, which of the project's own checks didn't pass on it, did anything pass that checks it?)"""
+    """(what fails on exactly this code, which of the project's own checks didn't pass on it, did a test pass on it or is one left out, did any check pass at all?)"""
     import checks
     import facts
+    import guard
     import watch
 
-    def marks(line, folder="."):
-        """What tells a check from others, however it's written, and what would settle it too: the same without the names of files. Of a command that isn't known only its words."""
-        found = checks.found(line, str(repo.root / folder), lambda _: str(repo.root))
-        return frozenset(x["same"] for x in found) or frozenset([f"{folder}: {line}"]), {x["whole"] for x in found}, any(x["tests"] for x in found) or not found and bool(watch.RAN.search(line))
+    def says_so(words):
+        """Does a command that isn't known here call itself a test? By its own name or the word right behind it, like `hatch test` and not `black --check tests`."""
+        _, program, rest = guard.bare(words)
+        return program not in checks.READS and re.search(r"(?<!la)test|\bspecs?\b", " ".join([program, *rest[:1]]), re.I)
 
-    now, out, passed, tested, bad = repo.code(tree), {marks(x)[0] for x in without}, set(), False, {}
+    def marks(line, folder="."):
+        """({what tells a check from others, however it's written: [what would settle it too: the same without the names of files, or with what holds them]}, those that passed if the line ends well, is a test among these?)
+        Of a command that isn't known only its words. Behind `; true` or `|| true` a good end says nothing."""
+        base = str(repo.root / folder)
+        found = checks.found(line, base, lambda _: str(repo.root))
+        seen = [x for x in found or checks.steps(line, base) if x["good"] or x["tail"]]
+        if not found:
+            return {f"{folder}: {line}": [""]}, {f"{folder}: {line}"}, any(watch.RAN.search(" ".join(x["words"])) or says_so(x["words"]) for x in seen)
+        return {x["same"]: x["whole"] for x in found}, {x["same"] for x in seen}, any(x["tests"] for x in seen)
+
+    gone = [marks(x, folder) for x in without for folder in {".", repo.sub or "."}]  # whoever names it means the one that ran here, or in the top folder
+    now, out, passed, tested, bad = repo.code(tree), {same for x in gone for same in x[0]}, set(), False, {}
     for r in facts.receipts(repo):
         if r.get("asked") != "run" or r.get("code") != now:
             continue
-        mine, whole, tests = marks(r["run"], str(r.get("in") or "."))
+        mine, well, tests = marks(r["run"], str(r.get("in") or "."))
         if r["exit"][-1] == 0:
-            passed |= mine
+            passed |= well
             tested |= tests
-            bad = {k: x for k, x in bad.items() if not k <= mine and not (x["whole"] and x["whole"] <= mine)}
+            for x in bad.values():  # several that failed in one line may pass one by one
+                x["left"] = [(same, whole) for same, whole in x["left"] if not {same, *whole} & well]
+            bad = {k: x for k, x in bad.items() if x["left"]}
         else:
-            bad[mine] = {"line": r["run"], "whole": whole, "lost": r["exit"][-1] in (126, 127)}
-    asked = {x: marks(x)[0] for x in own}
+            bad[frozenset(mine)] = {"line": r["run"], "left": list(mine.items()), "lost": r["exit"][-1] in (126, 127)}
+    asked = {x: frozenset(marks(x)[0]) for x in own}
     # A command that couldn't even start says nothing about the code, unless it is one of the project's own
-    failed = [x["line"] + " (it couldn't start)" * x["lost"] for k, x in bad.items() if k not in out and (not x["lost"] or k in asked.values())]
-    return failed, [x for x, k in asked.items() if k not in out and not k <= passed and k not in bad], tested
+    failed = [x["line"] + " (it couldn't start)" * x["lost"] for k, x in bad.items() if not {same for same, _ in x["left"]} <= out and (not x["lost"] or k in asked.values())]
+    return (failed, [x for x, k in asked.items() if not k <= passed | out and k not in bad], tested or any(tests or [""] in k.values() for k, _, tests in gone),
+            tested or any(k <= passed for k in [*asked.values(), *(set(x[0]) for x in gone)]))
 
 
 def next_(repo, args):
@@ -359,16 +376,20 @@ def next_(repo, args):
     mine = data and watchdawg.same_work(repo, data, branch(repo), head, tree)
     ahead = watchdawg.work(repo, head, tree)
     if not (mine or ahead or kept):  # a plan of which nothing is left was built, be it in commits on the main branch
-        step("PLAN", f"nothing has changed yet. If it takes more than a file or two, or touches money, sign-in, stored data or the like, write .watchdawg/run/{FILE} and run `watchdawg plan`. Else just build it")
+        step("PLAN", f"nothing has changed yet. If it takes more than a file or two, or touches money, sign-in, stored data or the like, write .watchdawg/run/{FILE} and run `watchdawg plan`. Else just build it. If the change is there already, in commits, name what it began from: `watchdawg scope BASE`")
         return 1
     own = watch.own_checks(repo, 99)
-    failed, bare, tested = checked(repo, tree, own, without)
+    failed, bare, tested, ran = checked(repo, tree, own, without)
     if failed:
         step("REPAIR", "this fails on the code as it is now. Find the cause, and never make the check weaker. Only if it failed before your change too, or can't run here: `watchdawg next --without '<command>'`, and tell the user:", [look.clean(x, 2000) for x in failed])
         return 1
-    if bare or not (tested or own or without) and watch.has_tests(repo):
-        step("CHECK", "nobody has seen this pass on the code as it is now: " + (", ".join(f"`watchdawg run '{x}'`" for x in bare) or "`watchdawg run '<the command for the tests>'`"))
+    if bare or not tested and watch.has_tests(repo):
+        step("CHECK", "nobody has seen this pass on the code as it is now: " + (", ".join(f"`watchdawg run '{x}'`" for x in bare) or "`watchdawg run '<the command for the tests>'`")
+             + (", from the top folder of the project" if bare and repo.sub else "") + ". Nothing behind it, like `; …`, `| …` or `|| …`, or nobody sees how it ended" + ("" if bare else ". If it did pass and isn't known here as a test, or there is none to run, go on with `watchdawg next --without '<command>'`, and tell the user"))
         return 1
+    if not head:
+        step("ASK", "the project has no commit yet, so there is nothing that the change could be compared with. May you make an empty first one? `git commit --only --allow-empty -m 'Begin'` takes no file along, and then everything here is the change")
+        return 2
     review = reading(repo, data if mine else None, kept, tree)
     if review:
         step(*review)
@@ -390,8 +411,9 @@ def next_(repo, args):
              + ". One cause at a time, in every place it sits, with the smallest change that removes it. Still open:", rows)
         return 1
     report = (watchdawg.newest_report(repo, repo.books["codes"][-1:]) or watchdawg.newest_report(repo, repo.books["codes"])).read_text("utf-8", "replace")
-    small, asks = [x for x in watchdawg.small_ones(report) if not watchdawg.settled(x)], [x for x in watchdawg.small_ones(report, "open questions") if not NO.match(x)]
-    step("DONE", "the change was read, its checks passed, and nothing that stands in the way is open." if tested or own else "the change was read, and nothing that stands in the way is open. But nobody ran a check on it. Say so.",
+    small = [x for x in watchdawg.small_ones(report) if not watchdawg.settled(x)] + [x for x in re.findall(r"(?m)^### (.*)$", report) if watchdawg.marks(x) == ("minor", "open")]
+    asks = [x for x in watchdawg.small_ones(report, "open questions") if not NO.match(x)]
+    step("DONE", "the change was read, its checks passed, and nothing that stands in the way is open." if ran else "the change was read, and nothing that stands in the way is open. But no check passed on it. Say so.",
          [f"gone from the plan on the way, or reworded. Tell the user if it's gone: {look.clean(x, 120)}" for x in (dropped(kept) if kept else ())]
          + [f"still in the report, so name them to the user: {len(small)} minor, {len(asks)} open questions"] * bool(small or asks) + [f"accepted in the report, which only the user can do: the plan's point {n}" for n in watchdawg.kept_points(report, "accepted")] + [f"left out, so tell the user: `{look.clean(x, 200)}`" for x in without])
     return 0
@@ -400,19 +422,21 @@ def next_(repo, args):
 def reading(repo, data, kept, tree):
     """What is missing until all of the change was read: (word, text), or nothing."""
     give = "then `watchdawg brief`, and give the task to a helper"
+    begun = watchdawg.began(repo, branch(repo), (kept or data or {"head": ""})["head"])
+    base = " " + begun[:10] if begun else ""
+    late = watchdawg.LATE if begun and begun != repo.commit("HEAD") else ""
     if not data:
-        base = " " + kept["head"][:10] if kept and kept["head"] and branch(repo) in watchdawg.MAIN else ""  # some of it may stand in commits there already
-        return "REVIEW", f"nobody has read this change yet: `watchdawg scope{base}`, {give}"
+        return "REVIEW", f"nobody has read this change yet: `watchdawg scope{base}`, {give}{late}"
     later = changed(repo, data["versions"][-1], tree)
-    if not any(p["done"] for t in data["tasks"] for p in t["pieces"]):
+    missing = later != [] or watchdawg.count(repo, data)[1]  # nothing, if nobody wrote these files by hand: the report has to name them then
+    if missing and not any(p["done"] for t in data["tasks"] for p in t["pieces"]):
         return "REVIEW", "the readers' answers aren't noted yet: `watchdawg cover NAME:CODES`" if data["tasks"] and later == [] else f"nobody has read this change yet: `watchdawg scope --again`, {give}"
     if later != []:
         what = watchdawg.some(map(look.shown, later), 6) if later else "the code"
         if data["closed"] == "done":
-            return "REVIEW", f"{what} changed after the last review was finished: `watchdawg scope`, {give}"
+            return "REVIEW", f"{what} changed after the last review was finished: `watchdawg scope{base}`, {give}{late}"
         first = "" if watchdawg.newest_report(repo, data["codes"][-1:]) else "what the readers found on the last version stands in no report that bears its code, so sort that first. Then "
         return "ATTACK", f"{what} changed after the review: {first}write `fixed` in the report, `watchdawg scope --again`, then `watchdawg brief attack`, and give the task to a helper who wrote none of it"
-    missing = watchdawg.count(repo, data)[1]
     if missing and len(data["versions"]) > 2:
         return "ATTACK", f"{missing} changed lines were read by nobody. `watchdawg brief attack` writes the task"
     if missing:

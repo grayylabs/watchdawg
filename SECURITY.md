@@ -31,14 +31,14 @@ and 3000 characters of each), and which faults were named or settled. Of a comma
 that ran a check or a program they keep its name and the files in it, no options and no values. Of one that you were asked about they keep only a fingerprint. They also keep a copy of your files as they were
 when the session began, uncommitted ones too, and of those that changed since. All of that lies in a folder that only your user
 can open (`watchdawg-<user id>` in the temporary folder). It goes when the session ends, and after seven days at the latest once you start another one.
-The hooks run nothing of the project. `Watch: off` ends the looks and the copies. Your last requests are still noted.
+The hooks run nothing of the project. `Watch: off` ends the looks, the copies and the notes about commands. Your last requests are still noted.
 
 **The row above the prompt speaks for you only when you press.** A button starts a command of Watchdawg, or sends the
 agent a request in our words, with the names and lines of the files it's about. Nothing out of your code is quoted in it.
 **Copy** puts the state of things into your clipboard. The row listens to no tool call and sends nothing over the network.
 
-**The questions before a command are no lock.** They catch accidents that are plain to see. A command inside of a
-script, or one that is written in an unusual way, goes through. What your agent may do is up to its own settings.
+**The questions before a command are no lock.** They catch accidents that are plain to see, also behind a `cd` or
+inside of `bash -c`. A command in a script, or one that is written in an unusual way, goes through. What your agent may do is up to its own settings.
 
 **A project can bring rules of its own.** `.watchdawg/RULES.md` can make the watching looser, stricter, or put
 a sentence in front of your agent, just as an `AGENTS.md` can. Look at it before you work on a stranger's code.

@@ -11,7 +11,7 @@
 - You are asked before a command throws away work that was never committed, goes around the project's checks, overwrites `main`, or installs a package whose name is almost a known one.
 - After three failed attempts the agent is told to look for the cause. When you correct it, it offers to keep that as a rule.
 - In Claude Code, a row above the prompt says how much changed in this session and how far you can trust it: what is left to put right, whether the checks passed, how many lines were reviewed and what the review left open, how far the plan has come, and whether a clean-up was compared with before. Each has its button, the next step comes first, and the list can be copied for a pull request. `/watchdawg-row` hides it, and the setting `row` turns it off.
-- Hooks for Codex and Cursor. They follow the documentation and haven't been tried there yet.
+- Hooks for Codex and Cursor.
 - A check for pull requests on GitHub, and one for pre-commit.
 - `watchdawg watch` compares a branch with the point where it left `main`, so what others did there in the meantime no longer counts.
 - Rules of your own in `.watchdawg/RULES.md`: a pattern, the files it holds for, and what to do instead. If that file asks for less than before the agent worked, the old rules hold until you accept it.

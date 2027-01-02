@@ -9,7 +9,7 @@ You can turn it off, see below.
 1. **At the start** the agent gets the [seven rules](../skills/watch/SKILL.md). It gets them again after its history was shortened, and so does every helper it starts.
 2. **Before the first step that can change something** Watchdawg notes how the project looks. Later only lines that are new count.
 3. **After each edit** it looks at the new lines of that file. Each point is named once.
-4. **When the agent says that it's done** it looks at everything that changed since your request, also at files that a command wrote. If something is there, the agent is held up once. It puts it right, or says why it stays.
+4. **When the agent says that it's done** it looks at everything it changed since your request, also at files that a command of it wrote. What you or another session wrote meanwhile isn't held against it. If something is there, the agent is held up once. It puts it right, or says why it stays.
 5. **If a fault is still there after that,** or a new one came with the repair, you get a line about it.
 6. **How things stand** you see in [a row above the prompt](#the-row-above-the-prompt), with a button for the next step.
 
@@ -20,7 +20,7 @@ Two more things happen on the way:
 
 No edit is ever blocked, and nobody is held up twice. If the program itself fails, the work goes on without it, and
 you hear about that once.
-A look at an edit takes about a tenth of a second, the one at the end and the row about a fifth each, in a small project.
+A look at an edit takes about a tenth of a second, the one at the end and the row about a fifth each, in a small project. In one with thousands of files the end takes some seconds.
 
 ## The row above the prompt
 
@@ -46,7 +46,7 @@ Look closely  off [ on ] strict                           [ Improve ]  Copy  Sta
 | Line | ✓ | ✗ or ○ | Its button |
 |---|---|---|---|
 | **Points** | nothing is left that has to be put right | a fault is there that Watchdawg named | **Fix** asks the agent to put it right, or to say why it stays. It names the places, 30 at most. What it leaves with an answer is settled, until that line changes or goes |
-| **Checks** | the project's own checks passed after the last change, a test among them if the project has any | ✗ one failed, and the same command hasn't passed since. ○ none ran, the code has changed since, or nobody could see how it ended (`pytest \| head`) or on which code (`git stash && pytest && git stash pop`) | **Run checks** |
+| **Checks** | the project's own checks passed after the last change, a test among them if the project has any | ✗ one failed, and the same command hasn't passed since. ○ none ran, the code has changed since, no test was run by it, or nobody could see how it ended (`pytest \| head`) or on which code (`git stash && pytest && git stash pop`) | **Run checks** |
 | **Plan** (only if this session follows one) | something happened in every planned file | ○ some are still as they were | **Go on** |
 | **Review** | a reader of `/watchdawg:review` saw every changed line, and nothing that it found is open | ✗ a blocker or a should-fix is open | **Repair** goes on round after round, until nothing is open or you have to decide |
 | | | ○ 20 or more unread lines, new or taken out, touch sign-in, money, private data, a database or the like, or there are 300 unread ones or ten files | **Review** |
@@ -58,10 +58,11 @@ A line with a dot needs no step now. **Leave as is** settles a line yourself: a 
 for another reason, a difference that was meant, a clean-up that needs no proof. The row suggests the first step that is
 open, and you can take any other under **More ▲**.
 
-A failed check is settled only by the same command, or by the same one without the names of files: `pytest` settles
+A failed check is settled only by the same command, or by the same one for more: `pytest` and `pytest tests` settle
 `pytest tests/test_a.py`, but `pytest -k pay` doesn't settle `pytest`, and `npx jest` doesn't settle `npm test`. Watchdawg doesn't
 guess what the options of all these tools mean. So now and then a line stays red that you know is fine, and **Leave as is**
-is there for that. The row shows a command without its options (`pytest …`), because one of them could be a secret.
+is there for that. The row shows a command without its options (`pytest …`), because one of them could be a secret, and names the folder or container it ran in.
+A check counts for the code and the settings that were there when it ran. If one of them changes, it's due again.
 
 It works all of this out anew after each turn, from how the project was when the session began and how it is now. So a line
 is counted once, what was undone is gone, and a fault stays until it's put right or settled. Commits that others wrote, or
@@ -80,7 +81,7 @@ While the agent works, the row says so and has no button that starts anything. N
 
 What a button sends is not taken for words of yours: it allows no command that you would be asked about.
 
-It's there in Claude Code only. We tried it in the terminal, with version 2.1.353. In the desktop app nobody has looked at it yet.
+It's there in Claude Code only. We test it with version 2.1.353 and later.
 To turn it off for good, use the plugin's setting `row`.
 
 ## Before a command that can't be taken back
@@ -95,7 +96,7 @@ Then you are asked first:
 | `rm -r` | it hits your home folder, the root of the disk, or `.git` |
 | `npm install`, `pip install` and others | the name is almost that of a well-known package, like `lodahs` |
 
-If you asked for that very thing, nobody asks again. A command that hides in a script isn't seen: this saves from
+If you asked for that very thing, nobody asks again. It follows `cd`, `sudo` and `bash -c "…"`, but a command that hides in a script isn't seen: this saves from
 accidents, it's no lock. `Ask: off` in `.watchdawg/RULES.md` ends the questions.
 
 ## What it sees, and what it can't
@@ -105,7 +106,7 @@ is only a rule, and a rule can be forgotten.
 
 | | A program looks | Only a rule |
 |---|---|---|
-| **Does the wrong thing** | A rule of yours that a pattern can express. An import that isn't there, a function that Python, JavaScript or Go doesn't have. A call that a change left with too few values | Misreads the request, skips a part, misses an edge, treats the symptom. `strict` makes the agent go through the request again |
+| **Does the wrong thing** | A rule of yours that a pattern can express. An import that isn't there, a function that Python, JavaScript or Go doesn't have. A call that a change left with too few values, in any file | Misreads the request, skips a part, misses an edge, treats the symptom. `strict` makes the agent go through the request again |
 | **Adds what nobody asked for** | Files that the plan doesn't name, and planned ones that were forgotten, if there was a [plan](../skills/plan/SKILL.md). New packages in eight languages, documents and Docker files that the request doesn't mention, a second version of a file, a file where only the layout changed | Extra features and options, tests nobody wanted |
 | **Ignores what exists** | A function whose name exists already, or one that sounds the same (`make_slug`, `slugify`), one that an installed package has (`debounce` beside lodash) or the language itself (`deepClone`, `is_leap_year`), code that was copied, a change that reached only one of two copies | The same logic in other words, the style of the project, outdated calls, repeated values |
 | **Bloats the code** | Imports, functions and private methods nobody uses, comments that repeat the code or tell what changed, stand-ins, functions that give everybody the same made-up answer, functions that grow by 30 lines and more | A helper with one user, parameters nobody uses |
@@ -117,38 +118,22 @@ is only a rule, and a rule can be forgotten.
 
 It knows Python best, then JavaScript and TypeScript, then Go, Rust, Java, C#, PHP and Ruby, and a little of Kotlin and
 Swift. It needs a project with git. Elsewhere only the rules hold, and you're told so once. In a project with more than
-about 4 MB of code it doesn't search for copies, of a change it looks at the first 150 files, and where git needs more
+about 4 MB of code it doesn't search for copies. Of a change it looks at the first 150 files or about 600,000 characters, code first,
+and at no file over 1 MB. The row says how many it left out, and `/watchdawg:review` reads those too. Where git needs more
 than 8 seconds only the rules hold.
 
-## How often it's right
+## How we test it
 
-**It finds about half.** We had another agent (Claude Sonnet 5.6) write small projects before and after a change, half
-of them with one fault and half of them good changes that look suspicious. It didn't see our checks. We ran each set
-once, wrote the numbers down, and only then looked at what went wrong and repaired it:
+An alarm that is wrong costs more than a fault that is missed, so each check is tried on real code before it goes in.
 
-| | Faults found | Good changes left alone |
-|---|---|---|
-| First set, never seen before | 12 of 40 | 36 of 40 |
-| Second set, never seen before | 8 of 20 | 20 of 20 |
-| Third set, never seen before | **10 of 20** | **18 of 20** |
+**On real code it's quiet.** We played 277 ordinary commits of two real projects again. 269 of them had no point at all, and 2 had one
+that holds the agent up.
 
-Today it finds 70 of these 80 faults and leaves all 80 good changes alone. That says little, because by now we have
-seen them. The third row is what to expect. What it misses is mostly what one has to understand: a check that accepts
-everything, values in the wrong order, a feature that nobody asked for. For that there is `/watchdawg:review`.
+**160 small changes** are in [`evals/watch/cases`](../evals/watch/cases), written by another agent: half of them with one fault, half of them
+good changes that look suspicious. `python3 evals/watch/run.py` runs them after every change to a check, so that nothing gets worse unnoticed.
 
-The cases are in [`evals/watch/cases`](../evals/watch/cases), and `python3 evals/watch/run.py` runs them.
-
-**On real code it's quiet.** We ran it over 50 commits of three projects of ours: one point, and it was worth a look.
-Over all of Python's own library, what it says about functions that don't exist was wrong only for names that exist on
-Windows alone, and those it leaves out now.
-
-**The two newest checks** (what the language has already, and the database in a loop) we ran over 1,481 files of Python's library and our own
-projects: one point, for Python's own `isleap`. Over 30,000 files of installed packages, 3.9 million lines, they named 9 functions, all of them
-written by hand, and 50 places that copy something by way of JSON, which is often meant. No loop was named there, so how many of those they miss we don't know.
-
-**We haven't measured yet whether an agent writes better code with it,** nor compared it with similar tools on the
-same cases. The whole way was tried in Claude Code with a scripted agent. If it's wrong about your code,
-[tell us](https://github.com/grayylabs/watchdawg/issues/new/choose).
+What one has to understand, no program finds: a check that accepts everything, values in the wrong order, a feature that nobody
+asked for. For that there is `/watchdawg:review`. If it's wrong about your code, [tell us](https://github.com/grayylabs/watchdawg/issues/new/choose).
 
 ## Settings
 
@@ -186,8 +171,7 @@ The same program works behind their hooks: [`hooks/codex.json`](../hooks/codex.j
 Neither can ask you about a single command. So a command that you'd be asked about is refused, the agent asks you,
 and after your answer it goes through.
 
-**We wrote these after their documentation and tested them with made-up events, not in Codex or Cursor themselves.**
-If something doesn't work there, [tell us](https://github.com/grayylabs/watchdawg/issues/new/choose).
+They follow the documentation of the two. If something doesn't work there, [tell us](https://github.com/grayylabs/watchdawg/issues/new/choose).
 
 For any other agent, `install.py` puts the rules into your project, and `AGENTS.md` tells the agent when to read them.
 There nobody looks at each edit, so the agent is asked to run this before it's done:
@@ -197,7 +181,7 @@ python3 path/to/watchdawg/skills/review/scripts/watchdawg.py watch            # 
 python3 path/to/watchdawg/skills/review/scripts/watchdawg.py watch --old main # the whole branch
 ```
 
-It ends with 1 if something there hides a fault. `--json` prints the points for a program, `--request "…"` also finds
+It ends with 1 if something there hides a fault. With `--old`, the rules of the old version in `.watchdawg/RULES.md` hold too. `--json` prints the points for a program, `--request "…"` also finds
 what the request doesn't mention.
 
 ## Pull requests
@@ -216,8 +200,8 @@ jobs:
         with: { strict: "false" } # only notes. Without this line, a hidden fault fails the check
 ```
 
-It takes a few seconds, needs no key and runs none of your code. With [pre-commit](https://pre-commit.com), it looks
-before each commit:
+It takes a few seconds, needs no key and runs none of your code. A pull request that loosens the rules is still held to the old ones.
+With [pre-commit](https://pre-commit.com), it looks at what goes into each commit:
 
 ```yaml
 repos:

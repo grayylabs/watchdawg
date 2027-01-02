@@ -7,6 +7,7 @@ import importlib
 import importlib.util
 import os
 import re
+from collections import Counter
 from pathlib import Path
 
 import look
@@ -23,10 +24,10 @@ ELSEWHERE = set("fork forkpty wait waitpid getuid geteuid getgid getegid setuid 
                 "removexattr SafeChildWatcher sched_get_priority_max sched_get_priority_min sched_getparam sched_getscheduler sched_param sched_rr_get_interval sched_setparam sched_setscheduler sched_yield SelectorEventLoop send_fds "
                 "set_blocking setdlopenflags setegid seteuid setgroups sethostname setns setpgid setpgrp setpriority setregid setresgid setresuid setreuid setxattr siginterrupt Sigmasks sigpending sigtimedwait sigwait sigwaitinfo "
                 "socketpair spawnlp spawnlpe spawnv spawnve spawnvp spawnvpe splice statx statx_result struct_rusage struct_siginfo sync sysconf sysconf_names tcgetpgrp tcsetpgrp ThreadedChildWatcher timerfd_create timerfd_gettime "
-                "timerfd_gettime_ns timerfd_settime timerfd_settime_ns ttyname tzset unsetenv unshare wait3 wait4 writev".split())  # not every system has them. From the type descriptions that Python's checkers use (typeshed)
+                "timerfd_gettime_ns timerfd_settime timerfd_settime_ns ttyname tzset unsetenv unshare wait3 wait4 writev last_exc last_traceback last_type last_value ps1 ps2 tracebacklimit".split())  # not every system has them, or not all the time. From the type descriptions that Python's checkers use (typeshed)
 ONLY_THERE = re.compile(r"^[A-Z_\d]+$|Windows|Proactor|pypy|handle_inheritable|^getsid|^get(e|s)?[ug]id")
 # What came after Python 3.9. An older Python that runs this can't know whether the project has a newer one
-YOUNG = set("AGEN_CLOSED AGEN_CREATED AGEN_RUNNING AGEN_SUSPENDED APRIL AUGUST AndroidVer AsyncContextDecorator BUILTIN_EXCEPTION_LIMIT Barrier Blob BrokenBarrierError BufferFlags CLOCK_MONOTONIC_RAW_APPROX "
+YOUNG = set("monitoring tools AGEN_CLOSED AGEN_CREATED AGEN_RUNNING AGEN_SUSPENDED APRIL AUGUST AndroidVer AsyncContextDecorator BUILTIN_EXCEPTION_LIMIT Barrier Blob BrokenBarrierError BufferFlags CLOCK_MONOTONIC_RAW_APPROX "
             "CLOCK_UPTIME_RAW_APPROX CONFORM CONTINUOUS CO_HAS_DOCSTRING CO_METHOD Concatenate DECEMBER Day DirEntryInfo E2BIG EACCES EADDRINUSE EADDRNOTAVAIL EAFNOSUPPORT EAGAIN EALREADY EAUTH EBADARCH EBADEXEC EBADMACHO "
             "EBADMSG EBADRPC EBUSY ECANCELED ECHILD ECONNABORTED ECONNREFUSED ECONNRESET EDEADLK EDESTADDRREQ EDEVERR EDOM EDQUOT EEXIST EFAULT EFBIG EFTYPE EHOSTDOWN EHOSTUNREACH EIDRM EILSEQ EINPROGRESS EINTR EIO EISCONN "
             "EISDIR EJECT EMFILE EMLINK EMSGSIZE EMULTIHOP ENAMETOOLONG ENEEDAUTH ENETDOWN ENETRESET ENETUNREACH ENFILE ENOATTR ENOBUFS ENODATA ENODEV ENOEXEC ENOLCK ENOLINK ENOMEM ENOMSG ENOPOLICY ENOPROTOOPT ENOSPC ENOSR "
@@ -86,6 +87,7 @@ FAILS = r"(?:os\.(?:ReadFile|Open|OpenFile|Create|Stat|ReadDir|MkdirTemp|CreateT
 
 def names(name, text, code, came, say):
     """Names of the language itself that don't exist. `code`: the text without strings and comments."""
+    import slop
     line, kind = look.rows(text), Path(name).suffix.lower()
     if kind == ".py":
         return python(text, came, say)
@@ -98,7 +100,7 @@ def names(name, text, code, came, say):
                 say("no such", line(m.start()), f"`fs.promises` has no `{m[1]}`")
         for own in set(re.findall(r"\b([\w$]+)\s*(?::[^=;\n]+)?=\s*new Map\b", code)):
             for m in re.finditer(rf"(?<![\w$]){re.escape(own)}\.set(?=\()", code):
-                if line(m.start()) in came and count(code[m.end() + 1:slop_end(code, m.end())]) > 2:
+                if line(m.start()) in came and len(slop.pieces(code[m.end() + 1:slop.end(code, m.end())])) > 2:
                     say("no such", line(m.start()), f"`{own}` is a Map, and `set` takes a key and a value there. What comes after them does nothing")
     elif kind == ".rs":
         for m in re.finditer(r"\.(get_or_default|get_or_insert_default|put_if_absent|is_blank|to_upper_case|to_lower_case|index_of|for_each_with_index)\(", code):
@@ -113,11 +115,6 @@ def names(name, text, code, came, say):
             real = GO.get(m[1], {}).get(m[2])
             if real is not None and line(m.start()) in came and re.search(rf'(?m)^\s*(?:import\s+)?"{m[1]}"', text):
                 say("no such", line(m.start()), f"`{m[1]}.{m[2]}` doesn't exist in Go" + (f". There is `{real if '.' in real or real in ('len', 'append') else m[1] + '.' + real}`" if real else ""))
-
-
-def slop_end(code, at):
-    import slop
-    return slop.end(code, at)
 
 
 def python(text, came, say):
@@ -135,12 +132,12 @@ def python(text, came, say):
             taken.add(x.arg)
         elif isinstance(x, ast.Call) and getattr(x.func, "id", "") in ("hasattr", "getattr") and x.args and isinstance(x.args[0], ast.Name):
             taken.add(x.args[0].id)  # whoever asks first knows that it may be missing
-    soft = {id(y) for x in ast.walk(tree) if isinstance(x, (ast.If, ast.IfExp)) and re.search(r"platform|version_info|'name'", ast.dump(x.test)) for y in ast.walk(x)}
+    soft = {id(y) for x in ast.walk(tree) if isinstance(x, (ast.If, ast.IfExp)) and re.search(r"platform|version_info|PY_?[23]|'name'", ast.dump(x.test)) for y in ast.walk(x)}
     soft |= {id(y) for x in ast.walk(tree) if isinstance(x, ast.Try) and any("AttributeError" in ast.dump(h.type) for h in x.handlers if h.type) for y in ast.walk(x)}
     for x in ast.walk(tree):
         if isinstance(x, ast.Attribute) and isinstance(x.value, ast.Name) and isinstance(x.ctx, ast.Load) and x.lineno in came and x.value.id in known and x.value.id not in taken and id(x) not in soft:
             module = known[x.value.id]
-            if x.attr not in ELSEWHERE and x.attr not in YOUNG and not ONLY_THERE.search(x.attr) and not x.attr.startswith("__") and not there(module, x.attr) and not re.search(rf"\b{x.value.id}\.{x.attr}\s*=[^=]", text):
+            if x.attr not in ELSEWHERE and x.attr not in YOUNG and not ONLY_THERE.search(x.attr) and not x.attr.startswith("_") and not there(module, x.attr) and not re.search(rf"\b{x.value.id}\.{x.attr}\s*=[^=]", text):
                 say("no such", x.lineno, f"Python's `{module}` has no `{x.attr}`")
 
 
@@ -176,7 +173,8 @@ def answers(name, text, code, came, say):
                 continue
             value, used = body[0].value, {x.id for x in ast.walk(body[0].value) if isinstance(x, ast.Name)}
             called = any(isinstance(x, (ast.Call, ast.Await)) for x in ast.walk(value))
-            solid = any(isinstance(x, ast.Constant) and x.value not in (None, True, False, "", 0, 1, -1) for x in ast.walk(value)) and not called
+            labels = {id(k) for x in ast.walk(value) if isinstance(x, ast.Dict) for k in x.keys}  # `{"rows": []}` says nothing yet
+            solid = any(isinstance(x, ast.Constant) and id(x) not in labels and x.value not in (None, True, False, "", 0, 1, -1) for x in ast.walk(value)) and not called
             if solid and not used or solid and isinstance(value, ast.Dict) and DONE.search(ast.unparse(value) if hasattr(ast, "unparse") else ""):
                 say("placeholder", f.lineno, f"`{f.name}` works nothing out: whatever it's asked, it says `{look.clean(' '.join(text.split(chr(10))[body[0].lineno - 1:body[0].end_lineno]).strip(), 60)}`")
         return
@@ -191,7 +189,7 @@ def answers(name, text, code, came, say):
         inside = re.findall(r"[A-Za-z_]\w*", re.sub(r"^\s*return\b", "", re.sub(r""""[^"\n]*"|'[^'\n]*'""", lambda m: " ".join(re.findall(r"[#$]\{?(\w+)", m.group())), body)))
         values = [w for w in re.findall(r"[A-Za-z_]\w*", given)]
         solid = re.search(r"(?<![\w.])\d*[2-9]\d*(\.\d+)?\b|\d\.\d|[\"'][^\"'\n]{2,}[\"']", body) and not re.search(r"\w\s*\(|//|#\s|/\*", body)
-        fixed = not set(inside) & set(values) and not [w for w in inside if w not in ("nil", "null", "true", "false", "Some", "Ok", "as", "const")]
+        fixed = "#{" not in body and not set(inside) & set(values) and not [w for w in inside if w not in ("nil", "null", "true", "false", "Some", "Ok", "as", "const")]
         if line(at) in came and solid and (fixed or DONE.search(body)) and not values[0].startswith("_") and "@Override" not in text[max(0, at - 60):at] and "override" not in text[at:at + 80] and "//" not in text[at:at + 20]:
             say("placeholder", line(at), f"`{word}` works nothing out: whatever it's asked, it says `{look.clean(' '.join(body.split()), 60)}`")
 
@@ -203,11 +201,11 @@ def guessed(name, text, code, came, say):
     """A secret made with a random source that can be guessed: here it takes the whole file to see it."""
     line, kind = look.rows(text), Path(name).suffix.lower()
     made = {".go": (r'"math/rand(?:/v2)?"', r"\brand\.\w+\("), ".java": (r"\bnew Random\(|\bMath\.random\(", r"\bnew Random\(|\bMath\.random\(|\brandom\.next\w+\("), ".kt": (r"kotlin\.random|java\.util\.Random", r"\bRandom\b"), ".cs": (r"\bnew Random\(|\bRandom\.Shared", r"\bnew Random\(|\bRandom\.Shared\b"),
-            ".php": (r"\b(mt_)?rand\(|\buniqid\(", r"\b(mt_)?rand\(|\buniqid\("), ".rb": (r"(?<!Secure)\bRandom\.|(?<![\w.])rand\(|\.sample\b", r"(?<!Secure)\bRandom\.\w+|(?<![\w.])rand\(|\.sample\b"), ".py": (r"(?m)^\s*(import random\b|from random import)", r"\brandom\.\w+\(|(?<![\w.])(choices?|randint|getrandbits)\("),
+            ".php": (r"\b(mt_)?rand\(|\buniqid\(", r"\b(mt_)?rand\(|\buniqid\("), ".rb": (r"(?<!Secure)\bRandom\.|(?<![\w.])rand\(|\.sample\b", r"(?<!Secure)\bRandom\.\w+|(?<![\w.])rand\(|\.sample\b"), ".py": (r"(?m)^[ \t]*(import random\b|from random import)", r"\brandom\.\w+\(|(?<![\w.])(choices?|randint|getrandbits)\("),
             **{k: (r"\bMath\.random\(", r"\bMath\.random\(") for k in look.SCRIPT}}.get(kind)
     if not made or not re.search(made[0], text):
         return
-    units = [(u, a, b) for u, a, b in look.units(text)] + ([(m[1], line(m.start()), line(m.start()) + 25) for m in re.finditer(r"(?m)^[ \t]+(?:public|private|protected|static|def|async|function| )+[\w<>\[\]]*[ \t]*(\w+)\(", code)])
+    units = [(u, a, b) for u, a, b in look.units(text)] + ([(m[1], line(m.start()), line(m.start()) + 25) for m in re.finditer(r"(?m)^[ \t]+(?!(?:return|await|if|for|while|switch|catch)\b)(?:(?:public|private|protected|static|async|function)[ \t]+)*(?:[\w<>\[\]]+[ \t]+)?(\w+)\([^;\n]*\{[ \t]*$", code)])
     for m in re.finditer(made[1], code):
         n = line(m.start())
         inside = [u for u, a, b in units if a <= n <= b]
@@ -234,6 +232,8 @@ def built(name, text, came, say):
                     say("unsafe", row if row in came else x.lineno, where)
     elif kind in look.SCRIPT:
         for m in re.finditer(r"(?<![\w$)>\]])`([^`]*)`", text):
+            if re.search(r"(?<!=)[\w$)>\]]\s+$", text[max(0, m.start() - 20):m.start()]) and not re.search(r"(?<![\w$.])(return|await|yield|case|default|else|throw|of|in|typeof|void)\s+$", text[max(0, m.start() - 20):m.start()]):
+                continue  # a tag may stand apart: tx `SELECT …`. It passes the values as parameters
             flat = re.sub(r"\$\{[^{}]*\}", "\0", m[1])
             if re.search(asks, flat) and re.search(VALUE + "\0", flat, re.I) and came.intersection(range(line(m.start()), line(m.end()) + 1)) and not re.search(r"\b(sql|raw|join)\s*$", text[max(0, m.start() - 12):m.start()]):
                 say("unsafe", line(m.start() + (m.group().find("${"))), where)
@@ -278,36 +278,109 @@ def dropped(repo, files, say):
                 say("swallowed", n, i, f"`{m[1]}` can fail, and its error is dropped here")
 
 
-def fewer(repo, files, say):
-    """Methods that ask for more than before, and calls that still give them what was enough then."""
+def given(name, text, w, dotted=False):
+    """The calls of `w` in a file: (line, how many values it gets). One that gets a whole list unpacked is left out. dotted: as a method, `stock.w(…)`"""
     import slop
-    head = re.compile(r"^[ \t]+(?:(?:pub|public|private|protected|internal|static|async|final|override)(?:\([^)\n]*\))? )*(?:(?:def|fn|fun|func) |(?:[\w<>\[\],.?]+ ))?(\w+)\(([^)\n]*)\)[^;\n]*[{:]?\s*$", re.M)
+    if name.endswith((".py", ".pyi")):
+        try:
+            tree = ast.parse(text)
+        except (SyntaxError, ValueError, RecursionError, MemoryError):
+            return []
+        return sorted((x.func.end_lineno, len(x.args) + len(x.keywords)) for x in ast.walk(tree) if isinstance(x, ast.Call) and getattr(x.func, "attr" if dotted else "id", "") == w
+                      and not any(isinstance(y, ast.Starred) for y in x.args) and all(y.arg for y in x.keywords))
+    code, line, out = slop.blank(text, name), look.rows(text), []
+    full = "".join("s" if x == " " and not y.isspace() else x for x, y in zip(code, slop.blank(text, name, "c")))  # a text is a value too
+    for m in re.finditer(rf"\.{re.escape(w)}\(" if dotted else rf"(?<![\w$.]){re.escape(w)}\(", code):
+        stop = slop.end(code, m.end() - 1)
+        if stop < len(code) and not re.search(r"\.\.\.|\*", code[m.end():stop]) and (dotted or not re.search(r"\b(function\*?|func|fn|fun|def)\s+$", code[max(0, m.start() - 20):m.start()])):
+            out.append((line(m.start()), len(slop.pieces(full[m.end():stop]))))
+    return out
 
-    def needs(name, text):
-        code, out = slop.blank(text or "", name), {}
-        for m in head.finditer(code):
-            if m[1] not in ("if", "for", "while", "switch", "catch", "return", "function", "super", "constructor", "match", "elif", "with", "assert", "print"):
-                given = [x for x in re.sub(r"<[^<>]*>|\[[^\[\]]*\]", "", m[2]).split(",") if x.strip() and not re.search(r"=|\?|^\s*(\*|\.\.\.|/|&?(mut )?self\b|&'?\w* ?(mut )?self\b|cls\b)", x)]
-                out.setdefault(m[1], []).append((len(given), code.count("\n", 0, m.start(1)) + 1))
-        return out
-    more = {}
+
+def brought(name, text, w):
+    """What a file of Python or JavaScript brings in under the name `w`: (how it's called there, from where). Empty if nothing says so."""
+    import slop
+    plain = slop.blank(text, name, "c")
+    if Path(name).suffix.lower() in look.PYTHON:
+        found = ((m[1], m[2]) for m in re.finditer(r"(?m)^[ \t]*from[ \t]+([\w.]+)[ \t]+import[ \t]+(\([^)]*\)|[^\n]*)", plain))
+    else:
+        found = ((m[2] or m[4], m[1] or m[3]) for m in re.finditer(r"""\bimport\b([^'"`;()]*)\bfrom\s*["']([^"'\n]+)["']|\b(?:const|let|var)\s*(\{[^{}]*\})\s*=\s*(?:await\s+)?(?:require|import)\(\s*["']([^"'\n]+)""", plain))
+    for place, names_ in found:
+        m = re.search(rf"(?:([\w$]+)\s*(?:\bas\b|:)\s*)?(?<![\w$]){re.escape(w)}(?![\w$])(?!\s*(?:\bas\b|:))", names_)
+        if m or names_.strip() == "*":
+            return m and m[1] or w, place
+    return "", ""
+
+
+def knows(f, text, n, w, alone):
+    """Whether `w` in the file f is the function that stands in n: many a file has an `open` of its own. alone: no other file of the project has one"""
+    import slop
+    python, folder = Path(n).suffix.lower() in look.PYTHON, Path(f).parent
+    if f == n or not python and Path(n).suffix.lower() not in look.SCRIPT:  # elsewhere nothing is brought in by name
+        return f == n or alone and (not n.endswith(".go") or folder == Path(n).parent)
+    what, place = brought(f, text, w)
+    if what != w:  # a file that brings in nothing at all may be a script beside the other on a page
+        own = re.search(rf"(?<![\w$.]){re.escape(w)}(?![\w$])(?!\s*\()", slop.blank(text, f))  # what a function there is given, as in `({ w }) => w(1)`
+        return alone and not what and not own and not re.search(r"(?m)^[ \t]*(import|from)\b|\brequire\(", text)
+    bare = lambda x: re.sub(r"(^|/)(index|__init__)$", "", re.sub(r"\.([cm]?[jt]sx?|vue|svelte|pyi?)$", "", x))  # noqa: E731
+    near, home = place.startswith("."), bare(n)
+    if python:
+        up = re.match(r"\.*", place).end()
+        place = "../" * (up - 1) + place[up:].replace(".", "/")
+    if near:
+        there = bare(os.path.normpath(folder / place).replace(os.sep, "/"))
+        return there == (home or ".") or alone
+    ours = place.split("/")[0] in (home.split("/") if python else ("@", "~"))
+    return f"/{home}".endswith("/" + bare(re.sub(r"^[@~]/", "", place))) and (python or "/" in place) or alone and ours  # else a file between them hands it on
+
+
+def uses(repo, found, n, w, dotted=False):
+    """The calls of the function `w` that stands in n, wherever it's known: (file, line, how many values it gets). found: where the word stands"""
+    import slop
+    there = [(f, t) for f, _, t in found if Path(f).suffix.lower() in slop.family(n) and re.search(rf"(?<![\w$]){re.escape(w)}(?![\w$])", t)]
+    homes = [f for f, t in there if re.search(rf"\b(def|fn|func|fun|function\*?|class|public|private|protected|static|const|let|var)\b[^=(]*(?<![\w$]){re.escape(w)}\s*[(<=:\[]", t)]
+    mine, out = slop.read(repo, n), []
+    if homes.count(n) != 1 or dotted and len(homes) != 1:
+        return []  # several are called like this, and which one is meant can't be seen
+    owners = "|".join({re.escape(Path(n).stem), *re.findall(r"\b(?:class|struct|impl(?:<[^>\n]*>)?(?: \w+ for)?|interface|trait|object|enum) +(\w+)", slop.blank(mine, n))})
+    own = {x for u, a, b in look.units(mine) if dotted and u == w for x in range(a, b + 1)}  # a method that hands on to one of the same name, somewhere else
+    for f in sorted({f for f, _ in there}, key=lambda f: (f == n, f)):
+        text = slop.read(repo, f)
+        if re.search(rf"(?i)(?<![a-z])({owners})(?![a-z])", text) if dotted else knows(f, text, n, w, set(homes) <= {n}):
+            out += [(f, i, many) for i, many in given(f, text, w, dotted) if not (f == n and i in own)]
+    return out
+
+
+# Methods that things of the language itself have too. Whose is called can't be seen
+EVERYWHERE = set("add append call catch close concat contains copy delete emit entries exec execute extend fetch filter find first flush format get has index indexOf insert items join keys last log map match next off once open pop post push put query read reduce remove replace request reset run search send set slice sort split start stop submit test then trim update values write".split())
+PYTHONS = {x for kind in (str, bytes, list, dict, set, int) for x in dir(kind)}
+
+
+def fewer(repo, files, say):
+    """Functions and methods that ask for more than before, and calls that still give them what was enough then. It counts at the call, so one that was adapted stays silent."""
+    import slop
+    head = re.compile(r"^[ \t]+(?=[^=(\n]*\b(?:def|fn|fun|func|public|private|protected|static)\b)(?:(?:pub|public|private|protected|internal|static|async|final|override)(?:\([^)\n]*\))? )*(?:(?:def|fn|fun|func) |(?:[\w<>\[\],.?]+ ))?(\w+)\(([^)\n]*)\)[^;\n]*[{:]?\s*$", re.M)
+
+    def needs(name, text, dotted):
+        """{name: how many values it can't do without}, for what has its name alone in this file."""
+        above = ["", *text.split("\n")] if name.endswith((".py", ".pyi")) else []
+        given_ = lambda n: bool(above) and bool(re.match(r"\s*(@(?!(static|class)method\b|(functools\.)?(lru_)?cache\b|override\b)|\)\s*$)", above[n - 1]))  # noqa: E731 # a decorator may give some of the values itself
+        line = look.rows(text)
+        rows = [(h.name, 0 if given_(h.line) else h.needs) for h in slop.heads(name, text)] if not dotted else [
+            (m[1], 0 if given_(line(m.start())) else sum(not re.search(r"=|\?|^\s*(\*|\.\.\.|/|&?(mut )?self\b|&'?\w* ?(mut )?self\b|cls\b)", x) for x in slop.pieces(m[2], "<>"))) for m in head.finditer(slop.blank(text, name))]
+        often = Counter(k for k, _ in rows)
+        return {k: many for k, many in rows if often[k] == 1 and len(k) > 2}
+    more = []
     for n, (old, text) in files.items():
-        if old and text and not look.TEST.search(n):
-            was, now = needs(n, old), needs(n, text)
-            more.update({k: (n, was[k][0][0], v[0][0]) for k, v in now.items() if len(v) == 1 and len(was.get(k, ())) == 1 and v[0][0] > was[k][0][0] and len(k) > 2})
-    if not more:
-        return
-    uses = slop.grep(repo, *more)
-    for k, (n, was, now) in more.items():
-        mine = [(f, i, t) for f, i, t in uses if Path(f).suffix.lower() in slop.family(n) and re.search(rf"(?<![\w$]){re.escape(k)}\b", t)]
-        if sum(bool(re.match(rf".*\b(def|fn|func|fun|public|private|protected|static)\b[^=(]*\b{re.escape(k)}\(", t)) for _, _, t in mine) != 1:
-            continue  # several are called like this, and which one is meant can't be seen
-        for f, i, t in mine:
-            at = re.search(rf"\.{re.escape(k)}\(", t)
-            given = slop.blank(t, f)[at.end():slop.end(slop.blank(t, f), at.end() - 1)] if at else ""
-            if at and ")" in t[at.end():] and not re.search(r"\.\.\.|\*", given) and count(given) == was:
-                say("still used", f, i, f"`{k}` in {look.shown(n)} needs {now} values now, and gets {was} here")
-                break
+        for dotted in (False, True) if old and text else ():
+            was = needs(n, old, dotted)
+            more += [(k, n, was[k], now, dotted) for k, now in needs(n, text, dotted).items() if now > was.get(k, now) and not (dotted and (look.TEST.search(n) or k in EVERYWHERE or n.endswith(".py") and k in PYTHONS))]
+    found = slop.grep(repo, *{x[0] for x in more})
+    for k, n, was, now, dotted in more:
+        calls_ = uses(repo, found, n, k, dotted)
+        near = [x for x in calls_ if was <= x[2] < now]
+        if near and not (re.search(r"\.[cm]?jsx?$", n) and 0 < sum(x[2] >= now for x in calls_) < len(near)):  # in plain JavaScript a value may be left out on purpose, and then most leave it out
+            say("still used", *near[0][:2], f"`{k}` in {look.shown(n)} needs {now} values now, and gets {near[0][2]} here" + slop.others(near))
 
 
 def folded(repo, files, say):
@@ -321,19 +394,9 @@ def folded(repo, files, say):
             w = m[1] or m[2]
             if was.get(w, 0) < 2 or re.search(rf"\b{re.escape(w)}\s*(=\s*(async\s*)?)?\(\s*\{{", slop.blank(old, n)):
                 continue
-            for f, i, t in slop.grep(repo, w):
-                at = re.search(rf"(?<![\w$.]){re.escape(w)}(?=\()", slop.blank(t, f))
-                if at and f != n and Path(f).suffix.lower() in look.SCRIPT and count(slop.blank(t, f)[at.end() + 1:slop.end(slop.blank(t, f), at.end())]) >= 2:
-                    say("still used", f, i, f"`{w}` in {look.shown(n)} takes one object now, and gets its values one by one here")
-                    break
-
-
-def count(given):
-    deep, out = 0, bool(given.strip())
-    for x in given.rstrip().rstrip(","):
-        deep += (x in "([{") - (x in ")]}")
-        out += x == "," and not deep
-    return int(out)
+            near = [x for x in uses(repo, slop.grep(repo, w), n, w) if x[2] > 1]
+            if near:
+                say("still used", *near[0][:2], f"`{w}` in {look.shown(n)} takes one object now, and gets its values one by one here" + slop.others(near))
 
 
 def formula(repo, files, say):

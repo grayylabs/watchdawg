@@ -9,7 +9,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_watch import GOOD, Session  # noqa: E402
-from test_watchdawg import BEFORE, Project  # noqa: E402
+from test_watchdawg import BEFORE, NT, Project  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "skills" / "review" / "scripts"))
 import plan  # noqa: E402
@@ -69,6 +69,7 @@ class Before(Planned):
                 ("# People get part of their money back\n", "", "doesn't begin with"),
                 ("Asked: let", "Let", "the user's own words are missing"),
                 (" Check: the same", "", "2. says not how one would see it"),
+                ("2. A refund of more", "- A refund of more", "without a number"),
                 ("2. A refund of more", "1. A refund of more", "two points under `## Done when` have the number 1"),
                 ("- change `orders.py`", "- change `order.py`", "order.py isn't there. There is orders.py"),
                 ("- create `test_refund.py`", "- create `orders.py`", "orders.py is there already"),
@@ -97,6 +98,34 @@ class Before(Planned):
         out = self.plan(PLAN + "- change `src`: all of it\n- create `d.py`: `part_of(order)` moves here\n- delete `b.py`: empty then\n\n## Uses\n- `orders.py:total` in `refund`\n")
         self.assertNotIn("WRONG", out)
         self.assertNotIn("there is a `part_of` already", out)
+
+    def test_a_file_that_stands_further_in_is_one_too(self):
+        out = self.plan(self.swap("- create `test_refund.py`", "  - `amount` is in cents\n  - remove `old.py` from the imports\n  - create `test_refund.py`") + " - create `log.py`: what was paid\n")
+        self.assertIn("3 files", out)
+        self.assertIn("create log.py", self.watchdawg("next", code=1))
+
+    def test_what_git_ignores_and_what_a_package_holds_is_there(self):
+        self.write(".gitignore", "node_modules/\nmade/\n")
+        self.write("made/client.py", "class Order:\n    pass\n")
+        self.write("node_modules/three/controls/Orbit.js", "export class Orbit {}\n")
+        uses = "## Uses\n- `made/client.py:Order`\n- `three/controls/Orbit.js:Orbit`\n"
+        self.assertNotIn("WRONG", self.plan(PLAN + uses))
+        out = self.plan(PLAN + uses + "- `made/client.py:Nobody`\n- `three/controls/Fly.js`\n- `three/controls/Orbit.js:Fly`\n", code=1)
+        self.assertEqual(out.count("WRONG  "), 3, out)
+
+    def test_capitals_count_on_every_disk(self):
+        """Some find `Orders.py` where `orders.py` lies, and elsewhere the same plan would be wrong."""
+        out = self.plan(self.swap("- change `orders.py`", "- change `Orders.py`") + "## Uses\n- `Orders.py:total`\n", code=1)
+        self.assertEqual(out.count("WRONG    Orders.py isn't there. There is orders.py"), 2, out)
+
+    def test_a_file_too_large_to_be_read_may_hold_the_name(self):
+        self.write(".gitignore", "made/\n")
+        self.write("made/all.js", "function start() {}\n" + "x" * 1600000)
+        self.assertNotIn("WRONG", self.plan(PLAN + "## Uses\n- `made/all.js:start`\n"))
+
+    def test_a_mark_before_the_first_line_is_no_fault(self):
+        self.plan("\ufeff" + PLAN)  # some editors on Windows write one
+        self.watchdawg("brief", "plan")
 
     def test_a_file_that_was_never_committed(self):
         self.write("note.py", "X = 1\n")
@@ -277,6 +306,28 @@ class Afterwards(Planned):
         self.assertEqual(tired({"1": "a", "2": "b", "3": "c", "4": "d"}, 8), "")  # the user's own limit counts alone
         self.assertIn("8 rounds", tired({str(n): "a" for n in range(9)}, 8))
 
+    def test_a_question_is_no_state(self):
+        self.assertEqual(watchdawg.marks("1 · should fix · fixed? · orders.py:5 · Open orders get lost"), ("should fix", ""))
+        self.assertEqual(watchdawg.marks("1 · should fix · fixed · orders.py:5 · Is it lost?"), ("should fix", "fixed"))
+        self.assertEqual(watchdawg.kept_points("## Plan\n- 1 · done? · nobody tried it\n- 2 · done · tried it, why not?\n"), {2: True})
+
+    def test_what_is_done_in_part_is_not_done(self):
+        for state, counts in {"fixed": 1, "**Fixed**": 1, "fixed in 1a2b3c": 1, "fixed in round 2": 1, "fixed (round 2)": 1, "fixed in part": 0, "fixed (not tested)": 0, "fixed, but for the export": 0, "fixed in 2 of 3 places": 0, "not fixed": 0, "won't fix": 0}.items():
+            head = f"1 · blocker · {state} · orders.py:5 · Open orders get lost"
+            self.assertEqual(watchdawg.marks(head)[1], "fixed" if counts else "", state)
+            self.assertEqual(watchdawg.still_open(f"### {head}\n"), [] if counts else [head], state)
+        for state, counts in {"done ·": 1, "**done** ·": 1, "done ✅ ·": 1, "done:": 1, "done —": 1, "done. I ran it,": 1, "done in part ·": 0, "done (not tested) ·": 0, "done, but for the export ·": 0, "partly done ·": 0}.items():
+            self.assertEqual(watchdawg.kept_points(f"## Plan\n- 1 · {state} line 6 of orders.py\n"), {1: True} if counts else {}, state)
+        self.begun()
+        self.reviewed(("Anybody pays", "fixed in part"))
+        self.assertIn("what is fixed only in part is open", self.next("REPORT"))
+
+    def test_a_finding_stays_the_same_however_its_state_is_written(self):
+        first = [["orders.py", "open orders get lost"]]
+        for head in ("1 · blocker · open · orders.py:5 · Open orders get lost", "**2** | Blocker (money) | fixed in round 2 | `orders.py:9` | Open orders get lost", "should fix · accepted until May · orders.py · Open orders get lost"):
+            self.assertEqual(watchdawg.heavy(f"### {head}\n"), first, head)
+        self.assertEqual(watchdawg.heavy("### 1 · minor · open · orders.py:5 · Small\n"), [])
+
     def test_a_report_answers_the_plan(self):
         self.git("switch", "-q", "-c", "refunds")
         self.plan()
@@ -305,6 +356,96 @@ class Afterwards(Planned):
         out = self.next("NOTE")  # by now it belongs to the other branch
         self.assertIn("belongs to refunds", out)
         self.assertIn("\nPLAN ", out)
+
+    def test_a_folder_and_a_file_in_it(self):
+        self.write("src/old.py", "X = 1\n")
+        self.commit("Source")
+        self.plan(PLAN + "- change `src`: all of it\n- create `src/new.py`: more\n")
+        self.build()
+        self.write("src/old.py", "X = 2\n")
+        out = self.next("BUILD")
+        self.assertIn("create src/new.py", out)
+        self.assertNotIn("change src", out)
+
+    @unittest.skipIf(NT, "Windows has no such mode")
+    def test_another_mode_is_a_change(self):
+        self.write("run.sh", "echo hi\n")
+        self.commit("Script")
+        self.plan(PLAN + "- change `run.sh`: one can start it\n")
+        self.build()
+        (self.root / "run.sh").chmod(0o755)
+        self.next("CHECK")
+
+    def test_what_stands_in_commits_already_is_read_too(self):
+        self.plan(PLAN + "- create `log.py`: what was paid\n")
+        self.build()
+        self.commit("Refunds")
+        self.write("log.py", "def log(x):\n    print(x)\n")
+        self.next("CHECK")
+        self.watchdawg("scope")  # on the main branch, and without the name of the commit
+        self.assertEqual({f["path"] for f in self.data()["files"]}, {"orders.py", "test_refund.py", "log.py"})
+
+    def test_a_main_branch_of_another_name(self):
+        self.git("branch", "-M", "trunk")
+        self.git("update-ref", "refs/remotes/origin/trunk", "HEAD")
+        self.git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/trunk")
+        self.plan(PLAN + "- create `log.py`: what was paid\n")
+        self.build()
+        self.commit("Refunds")
+        self.git("update-ref", "refs/remotes/origin/trunk", "HEAD")  # as `git push` does
+        self.write("log.py", "def log(x):\n    print(x)\n")
+        self.assertIn("commits of others", self.watchdawg("scope"))  # they may be among them, and then the user has to hear how to leave them out
+        self.assertEqual({f["path"] for f in self.data()["files"]}, {"orders.py", "test_refund.py", "log.py"})
+
+    def test_a_plan_from_a_history_that_is_gone(self):
+        self.plan()
+        self.git("switch", "-q", "--orphan", "fresh")
+        self.write("orders.py", BEFORE)
+        self.commit("All of it anew")
+        self.git("branch", "-M", "main")
+        self.build()
+        self.ran("python3 -m unittest")
+        self.assertIn("orders.py", self.watchdawg(*re.search(r"`watchdawg (scope[^`]*)`", self.next("REVIEW"))[1].split()))
+
+    def test_a_second_change_is_read_from_where_the_first_one_ended(self):
+        self.write("orders.py", (self.root / "orders.py").read_text("utf-8") + REFUND)
+        self.watchdawg("scope")
+        self.read()
+        self.reviewed()
+        self.next("DONE", code=0)
+        self.commit("Refunds")
+        self.next("DONE", code=0)
+        begun = self.data()["head"][:10]
+        self.repaired(1)
+        self.commit("More")
+        self.repaired(2)
+        self.assertIn(f"`watchdawg scope {begun}`", self.next("REVIEW"))
+
+    def test_a_project_without_a_commit(self):
+        self.git("switch", "-q", "--orphan", "fresh")
+        self.write("orders.py", BEFORE)
+        self.git("add", "-A")
+        command = re.search(r"`git (commit [^`]*) -m 'Begin'`", self.next("ASK", 2))[1]
+        self.git(*command.split(), "-q", "-m", "Begin")
+        self.assertEqual(self.git("ls-tree", "-r", "--name-only", "HEAD"), "")  # also if something was added already
+        self.next("REVIEW")
+        self.assertIn("orders.py", self.watchdawg("scope"))
+
+    def test_a_plan_that_grows_before_the_first_commit(self):
+        self.git("switch", "-q", "--orphan", "fresh")
+        text = self.swap("- change `orders.py`", "- create `orders.py`")
+        self.plan(text)
+        self.write("orders.py", BEFORE)
+        self.write("log.py", "X = 1\n")
+        self.assertNotIn("WRONG", self.plan(text + "- create `log.py`: what was paid\n"))
+
+    def test_what_no_reader_gets_needs_none(self):
+        self.write("package-lock.json", "{}\n")
+        self.next("REVIEW")
+        self.watchdawg("scope")
+        self.assertIn("there is no report", self.next("REPORT"))
+        self.report(text=f"# Review\nVersion {self.version()}\n\nNothing found.\n\n## Not covered\n- package-lock.json: no reader got it\n")
+        self.next("DONE", code=0)
 
     def test_a_finished_review_leaves_no_rounds_behind(self):
         self.begun()
@@ -335,6 +476,99 @@ class Afterwards(Planned):
         out = self.next("CHECK")
         self.assertIn("make test", out)
         self.assertNotIn("make lint", out)
+
+    def test_a_check_counts_only_if_one_sees_how_it_ended(self):
+        self.write("Makefile", "test:\n\tfalse\n")
+        self.commit("Checks")
+        self.begun()
+        for line in ("make test || true", "make test; echo done", "if make test; then echo well; fi"):
+            self.watchdawg("run", line)
+            self.assertIn("watchdawg run 'make test'", self.next("CHECK"))
+
+    def test_checks_that_failed_together_may_pass_one_by_one(self):
+        self.checks()
+        self.ran("make lint && make test", 2)
+        self.ran("make test")
+        self.assertIn("make lint && make test", self.next("REPAIR"))
+        self.ran("make lint")
+        self.next("REPORT")
+
+    def test_one_of_two_that_failed_together_is_left_out(self):
+        self.checks()
+        self.ran("make lint && make test", 2)
+        self.assertIn("make lint && make test", self.next("REPAIR", 1, "--without", "make lint"))  # nobody knows about the other one yet
+        self.ran("make test")
+        self.next("REPORT", 1, "--without", "make lint")
+
+    def test_what_ran_in_a_subfolder_is_left_out_there(self):
+        self.write("sub/a.py", "X = 1\n")
+        self.commit("Folder")
+        self.begun()
+        for line in ("make lint", "./weird"):
+            self.watchdawg("run", line + " 2>/dev/null; exit 1", code=1, cwd=self.root / "sub")
+            kept = self.root / ".watchdawg/run/receipts.jsonl"
+            kept.write_text(kept.read_text("utf-8").replace(" 2>/dev/null; exit 1", ""), "utf-8")
+            self.assertIn("REPORT", self.watchdawg("next", "--without", "make lint", "--without", "./weird", code=1, cwd=self.root / "sub"))
+
+    def test_a_tool_that_nobody_knows_may_test_too(self):
+        self.write("test_old.py", TEST)
+        self.commit("Tests")
+        self.begun()
+        self.ran("black --check tests")
+        self.assertIn("isn't known here as a test", self.next("CHECK"))
+        self.ran("hatch test")
+        self.next("REPORT")
+        self.repaired(1)
+        self.ran("busted")
+        self.next("CHECK")
+        self.next("ATTACK", 1, "--without", "busted")
+
+    def test_a_linter_that_is_left_out_excuses_no_test(self):
+        self.write("test_old.py", TEST)
+        self.checks()
+        (self.root / "Makefile").write_text("lint:\n\tfalse\n", "utf-8")
+        self.assertIn("the command for the tests", self.next("CHECK", 1, "--without", "make lint"))
+
+    def test_a_linter_alone_is_no_test(self):
+        self.write("Makefile", "lint:\n\ttrue\n")
+        self.write("test_old.py", TEST)
+        self.commit("Checks")
+        self.begun()
+        self.watchdawg("run", "make lint")
+        self.assertIn("the command for the tests", self.next("CHECK"))
+
+    def test_from_a_subfolder_it_says_where_to_run_it(self):
+        self.write("sub/a.py", "X = 1\n")
+        self.checks()
+        self.assertIn("from the top folder", self.watchdawg("next", code=1, cwd=self.root / "sub"))
+        self.assertNotIn("from the top folder", self.next("CHECK"))
+        (self.root / "Makefile").unlink()
+        self.assertNotIn("from the top folder", self.watchdawg("next", code=1, cwd=self.root / "sub"))  # only who works here knows that command, and where it runs
+
+    def test_what_was_left_out_did_not_pass(self):
+        self.write("Makefile", "test:\n\tfalse\n")
+        self.commit("Checks")
+        self.begun()
+        self.reviewed()
+        self.assertIn("no check passed", self.next("DONE", 0, "--without", "make test"))
+
+    def test_a_run_sees_the_code_as_it_is_now(self):
+        """Python takes what it compiled before, if time and size of a file are the same. An edit in the same second often leaves both."""
+        for price in ("6", "5"):
+            self.write("test_refund.py", "import price\nassert price.PRICE == 5, price.PRICE\n")
+            self.write("price.py", f"PRICE = {price}\n")
+            os.utime(str(self.root / "price.py"), (1700000000, 1700000000))
+            self.watchdawg("run", f"{PYTHON} test_refund.py", code=int(price == "6"))
+
+    def test_a_run_names_the_files_that_it_changed(self):
+        self.assertIn("(last.txt)", self.watchdawg("run", "echo x >> last.txt"))
+
+    def test_a_review_that_begins_while_a_check_runs(self):
+        self.assertIn("noted for the code as it is now", self.watchdawg("run", "rm -rf .watchdawg/run/objects*"))  # as `scope` does, when it begins anew
+
+    def test_a_run_that_cleans_up_all_that_git_ignores(self):
+        self.assertIn("noted for the code as it is now", self.watchdawg("run", "rm -rf .watchdawg"))  # as `git clean -fdx` does
+        self.assertEqual(self.git("status", "--short"), "")
 
     def test_a_command_that_was_wrong_is_no_failure_of_the_code(self):
         self.checks()
@@ -444,9 +678,12 @@ class Afterwards(Planned):
         self.assertIn("1 minor", self.next("DONE", code=0))
 
     def test_no_question_in_other_words(self):
-        for none in ("none", "No open questions.", "n/a", "None, all decided", "nothing"):
+        for none in ("none", "No open questions.", "n/a", "None, all decided", "nothing", "None. The request says all of it.", "No open questions left.", "No questions for the user", "Nothing open right now"):
             self.plan(PLAN + f"\n## Open\n- {none}\n")
             self.next("BUILD")
+        for some in ("No refund after 30 days is what I took. Only the user knows", "Nothing stops two at once: I would add a lock", "None of the prices are decided yet", "Nothing says who may delete an order"):
+            self.plan(PLAN + f"\n## Open\n- {some}\n")
+            self.next("ASK", 2)
 
     def test_our_own_notes_are_no_change(self):
         self.checks()
@@ -469,6 +706,8 @@ class Afterwards(Planned):
         report = self.root / ".watchdawg/reviews/one.md"
         report.write_text(report.read_text("utf-8").replace("## Not covered", "## Minor\n- a.py:1: small. (ran)\n- b.py:2: fixed. small too. (ran)\n\n## Open questions\n- Who may?\n\n## Not covered"), "utf-8")
         self.assertIn("1 minor, 1 open questions", self.next("DONE", code=0))
+        report.write_text(report.read_text("utf-8").replace("## Minor", HEAVY.format(n=1, state="open", title="Small").replace("should fix", "minor") + "## Minor"), "utf-8")
+        self.assertIn("2 minor, 1 open questions", self.next("DONE", code=0))
 
     def test_an_attacker_hears_what_is_known(self):
         self.begun()

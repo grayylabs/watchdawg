@@ -5,8 +5,10 @@ which code (the hooks saw them), which versions were read (the books of the revi
 
 import contextlib
 import difflib
+import functools
 import json
 import os
+import re
 import subprocess
 import time
 from collections import Counter
@@ -70,9 +72,8 @@ def board(event, memory):
     data["fixes"] = dict([*data["fixes"].items(), *prompts.items()][-50:])
     sent = [watch.one(gate.get("prompt") or gate.get("args") or "") for x in projects for gate in x["gates"]]
     data["sent"] = list(dict.fromkeys([*data["sent"], *(watch.mark(x) for x in sent if x)]))[-300:]
-    named, still = (sum(x["caught"][n] for x in projects) for n in (0, 1))
-    if not projects:  # what was named and then undone. Not where nobody could look
-        named, still = sum(sum(told(data, root).values()) for root in seen if root not in memory.blind), 0
+    caught = [x["caught"] if x else (sum(told(data, root).values()), 0) for root, x in seen.items() if x or root not in memory.blind]  # also what was named and then undone. Not where nobody could look
+    named, still = (sum(x[n] for x in caught) for n in (0, 1))
     for x in projects:
         x.pop("fix", None)
         x.pop("caught")
@@ -111,12 +112,21 @@ def project(event, memory, root, here):
             if (data["level"] or level) == "off":
                 return None
             tree, (start, last) = repo.tree(), watch.begun(repo, since)
-            files, more = watch.changed(repo, start, tree)
-            files = {n: x for n, x in files.items() if x[0] != x[1]}
-            return worked_out(event, memory, repo, root, here, tree, files, more, rules, start, last) if files or root in data["held"] else None
+            files, _ = watch.changed(repo, start, tree)
+            rest = left_out(repo, start, tree, files)
+            files = {n: x for n, x in files.items() if x[0] != x[1] and n not in rest}
+            return worked_out(event, memory, repo, root, here, tree, files, rest, rules, start, last) if files or root in data["held"] else None
     except (subprocess.TimeoutExpired, OSError, SystemExit):
         memory.blind.append(root)
     return None
+
+
+def left_out(repo, start, tree, files):
+    """What was written by hand too, but nobody looked at it: there are too many files, or this one is too long. Pictures and the like have no lines."""
+    names = [n for n in sorted(repo.names(start, tree)) if not n.startswith(".watchdawg/") and not watchdawg.by_name(n) and "\n" not in n]
+    odd = [n for n in names[:watch.MOST_FILES] if not (files.get(n) or ("", ""))[1] and not (repo.root / n).is_symlink()]  # a file that is too long comes as an empty one
+    text = texts(repo, [f"{x}:{n}" for n in odd for x in (start, tree)])
+    return names[watch.MOST_FILES:] + [n for n in odd if (n not in files or text[f"{tree}:{n}"]) and not any("\0" in text[f"{x}:{n}"][:4000] for x in (start, tree))]
 
 
 def place(root, p, text):
@@ -131,10 +141,13 @@ def place(root, p, text):
     return sha256("\0".join([watch.key(p, root, text), *names]).encode("utf-8", "replace")).hexdigest()[:16]
 
 
-def worked_out(event, memory, repo, root, here, tree, files, more, rules, start, last):
-    data, since = memory.data, memory.data["since"][root]
+def worked_out(event, memory, repo, root, here, tree, files, rest, rules, start, last):
+    data, since, more = memory.data, memory.data["since"][root], len(rest)
     grown = {n: size(*x) for n, x in files.items()}
-    unread_ = nobody_read(memory, repo, root, files)
+    seen, all_ = reviewed(repo, files, rest, start, tree)
+    unread_, known, ids = nobody_read(memory, repo, root, files, seen), data["read"][root], repo.ids(tree, set(rest)) if rest else {}  # whether a reader saw them is asked all the same
+    known.update({n: ids.get(n, "") for n in all_})
+    unseen = sum(known.get(n) != ids.get(n, "") for n in rest)
     found = watch.everything(repo, files, "\n".join(data["words"]), watch.ready(rules))
     heavy = [(place(root, p, files.get(p.name, ("", ""))[1]), p) for p in found if slop.KINDS[p.kind][0]]
     stay = data["stay"].setdefault(root, [])
@@ -152,7 +165,7 @@ def worked_out(event, memory, repo, root, here, tree, files, more, rules, start,
             left.append((k, p))
     where = Where(root, here)
     light = [p for p in found if not slop.KINDS[p.kind][0]]
-    gates = [points([p for _, p in left], light, len(heavy) - len(left), more, where), planned(repo, since, tree, where), ran(data, repo, root, files, tree, where), found_open(data, repo, root, since, where) or read(files, unread_, more, begun_at(repo, last), where), compared(data, repo, root, files, grown, tree, where, start, last)]
+    gates = [points([p for _, p in left], light, len(heavy) - len(left), more, where), planned(repo, since, tree, where), ran(data, repo, root, files, tree, where), found_open(data, repo, root, since, where) or read(files, unread_, more, unseen, begun_at(repo, last), where), compared(data, repo, root, files, grown, tree, where, start, last)]
     gates = [x for x in [rules_gate(data["held"].get(root)), *(gates if files else [])] if x]
     at = f", in {where.name}" if files and where.name else ""
     short = f"+{sum(x[0] for x in grown.values())} −{sum(x[1] for x in grown.values())}" if files else "Its rules have changed"
@@ -232,18 +245,38 @@ def found_open(data, repo, root, since, where):
             "button": "Repair", "command": "watchdawg:review", "args": where.task("repair what the report in .watchdawg/reviews found, round after round until `watchdawg next` says DONE or STOP"), "leave": LEAVE}
 
 
+def unlike(repo, versions, tree):
+    """Which of these versions hold other code than `tree`. More than a comment has to differ, or a file with settings or data: one that git knows, that is no text,
+    and that isn't for git itself or in the folder of another tool (.github, .vscode). Git is asked once for all of them, because after a long day there are many."""
+    known, out = set(repo.git("ls-files", "-z").split("\0")), set()
+    text = functools.lru_cache(None)(lambda x: repo.git("cat-file", "blob", x, check=False) if x.strip("0") else None)
+    @functools.lru_cache(None)
+    def differs(name, old, new):
+        if Path(name).suffix.lower() in look.CODE:
+            return bool(watch.of_code({name: (text(old), text(new))}))
+        return name in known and Path(name).suffix.lower() not in watch.TEXTS and not re.search(r"(^|/)\.(git[^/]*$|[^/]+/)", name)
+    _, *said = re.split(r"(?:^|(?<=\0))([0-9a-f]{40,64}) [0-9a-f]{40,64}\n", repo.git("diff-tree", "--stdin", "-r", "-z", "--no-renames", given="".join(f"{x} {tree}\n" for x in sorted(versions - {tree}))))
+    for version, rows_ in zip(said[::2], said[1::2]):
+        fields = rows_.split("\0")
+        if any(differs(name, *about.split()[2:4]) for about, name in zip(fields[::2], fields[1::2]) if not (name.startswith(".watchdawg/") or watchdawg.by_name(name))):
+            out.add(version)
+    return out
+
+
 def ran(data, repo, root, files, tree, where):
     """The project's own checks, as far as the hooks saw them run."""
     if not watch.of_code(files):
         return None
+    other = unlike(repo, {x for run in data["runs"] for x in run["trees"].get(root, [])}, tree)
     def still(run):
-        """Is this the code that the check saw? Two versions are known where the same line did more than the check: that from before it, and that from after it."""
-        same = {then == tree or not any(Path(n).suffix.lower() in look.CODE for n in repo.names(then, tree)) or not watch.of_code(watch.changed(repo, then, tree)[0]) for then in run["trees"].get(root, [])}
-        return same.pop() if len(same) == 1 else None
+        """Is this the code that the check saw? Two versions are known where the same line did more than the check: that from before it, and that from after it.
+        The last check of a line saw the one from after it, whatever was changed before."""
+        saw = {then not in other for then in run["trees"].get(root, [])[-1 if run["checks"][0].get("last") else 0:]}
+        return saw.pop() if len(saw) == 1 else None
     known, tests = checks.state(data["runs"], root, still), watch.has_tests(repo)
-    names = lambda some: ", ".join(f"`{look.clean(y, 80)}`" for y in checks.labels(some)[-3:])  # noqa: E731
+    names = lambda some: ", ".join(checks.places(some)[-3:])  # noqa: E731
     passed, failed = names(known["passed"]), known["failed"][-3:]
-    again = ". Among them, with the same words as then: " + ", ".join(dict.fromkeys(f"`{look.clean(y, 80)}`" for x in failed for y in checks.labels(x))) if failed else ""
+    again = ". Among them, with the same words as then: " + ", ".join(checks.places(y for x in failed for y in x)) if failed else ""
     gate = {"title": "Checks", "button": "Run checks", "prompt": f"Run the project's own checks{f' in {look.clean(root, 4096)}' if where.away else ''} on the code as it is now, and tell me what they say{again}. If one fails, find the cause and put it right."}
     if failed:
         last = checks.labels(failed[-1])
@@ -269,13 +302,26 @@ def books_of(repo):
     return run
 
 
-def nobody_read(memory, repo, root, files):
+def texts(repo, names):
+    """{name: what git has under it, or nothing}, for ids and for `version:file`. Git is asked once for all of them: there may be hundreds."""
+    names, out, at = list(dict.fromkeys(names)), {}, 0
+    said = subprocess.run([*repo.start, "cat-file", "--batch"], input=os.fsencode("".join(x + "\n" for x in names)), capture_output=True, cwd=repo.root, env=repo.env, timeout=repo.wait, check=False).stdout if names else b""
+    for x in names:
+        head, _, _ = said[at:at + 9000].partition(b"\n")
+        there = re.fullmatch(rb"[0-9a-f]+ (\w+) (\d+)", head)  # else it is missing
+        at += len(head) + 1
+        out[x] = said[at:at + int(there[2])].decode("utf-8", "replace").replace("\r\n", "\n") if there and there[1] == b"blob" else ""
+        at += int(there[2]) + 1 if there else 0
+    return out
+
+
+def nobody_read(memory, repo, root, files, seen=None):
     """{file: (how many of its changed lines no reader has seen, how many there are to read)}"""
-    known, seen = memory.data["read"].setdefault(root, {}), reviewed(repo)
-    out = {}
+    known, seen = memory.data["read"].setdefault(root, {}), reviewed(repo, files)[0] if seen is None else seen
+    out, text = {}, texts(repo, [known[n] for n in files if n in known])
     for n, (old, now) in files.items():
-        kept = (repo.git("cat-file", "blob", known[n], check=False) or "") if n in known else None
-        if n in seen and not unread(old, seen[n][1], kept, *seen[n])[0]:
+        kept = text[known[n]] if n in known else None
+        if n in seen and kept != seen[n][1] and not unread(old, seen[n][1], kept, *seen[n])[0]:
             kept = seen[n][1]  # up to here all is read, and the next review begins new books
             known[n] = repo.git("hash-object", "-w", "--stdin", given=kept).strip()
         out[n] = unread(old, now, kept, *seen.get(n, ()))
@@ -301,52 +347,56 @@ def unread(old, now, kept, base=None, last=None, new_=(), gone_=0):
     return min(total, len(gone) + len(came) + gone_) + again, total + again
 
 
-def reviewed(repo):
-    """{file: (its text at the base of the review, its text in the last version that was listed, the new lines in there that nobody has read, and how many of the old ones)}, out of the books of the review."""
+def reviewed(repo, files, rest=(), start="", tree=""):
+    """What the books of the review say: {file: (its text at the base of the review, its text in the last version that was listed, the new lines in there that nobody has read, and how many of the old ones)},
+    and those of `rest` in which all was read that differs between start and tree."""
     run = books_of(repo)
     try:
         books = watchdawg.Repo.load(SimpleNamespace(run=run)) if run else None
         if not books or not any(p["done"] for t in books["tasks"] for p in t["pieces"]):
-            return {}
+            return {}, set()
     except (OSError, ValueError, KeyError, TypeError, AttributeError):  # they are missing or broken, so they show nothing
-        return {}
+        return {}, set()
     before, repo.asked = repo.env["GIT_ALTERNATE_OBJECT_DIRECTORIES"], set(books["asked"])
     objects = str(run / books["objects"])
     repo.env["GIT_ALTERNATE_OBJECT_DIRECTORIES"] += os.pathsep + (json.dumps(objects, ensure_ascii=False) if os.pathsep in objects else objects)
-    text = lambda version, n: (repo.text(version, n) or "").replace("\r\n", "\n")  # noqa: E731
-    out = {}
     try:
-        new_, gone_ = {}, Counter()
+        new_, gone_, at, last = {}, Counter(), {}, books["versions"][-1]
         for f in watchdawg.changes(repo, books):
             left = [x for n, x in enumerate(f["lines"]) if n not in f["read"]]
             new_.setdefault(f["path"], set()).update(number - 1 for sign, number, _ in left if sign == "+")
             gone_[f["path"]] += sum(x[0] == "-" for x in left) or (not f["lines"] and not f["read"])
         for f in watchdawg.entries(repo, books, lambda path: watchdawg.start(books, path)):
             if not watchdawg.by_name(f["path"]):
-                base = books["versions"][f["at"]]
                 for n in {f["path"], f["was"]}:  # a file that moved is one row with two names
-                    out[n] = (text(base, n), text(books["versions"][-1], n), new_.get(f["path"], ()) if n == f["path"] else (), gone_[f["path"]])
+                    at[n] = books["versions"][f["at"]], new_.get(f["path"], ()) if n == f["path"] else (), gone_[f["path"]]
+        mine = {n: (f"{base}:{n}", f"{last}:{n}", *left) for n, (base, *left) in at.items() if n in files}
+        text = texts(repo, [x for base, now, *_ in mine.values() for x in (base, now)])
+        # Of the others only the ids are compared: what was read is exactly what changed here
+        ids = functools.lru_cache(None)(lambda version: repo.ids(version, set(rest)))
+        all_ = {n for n in rest if n in at and not any(at[n][1:]) and (ids(at[n][0]).get(n), ids(last).get(n)) == (ids(start).get(n), ids(tree).get(n))}
+        return {n: (text[base], text[now], *left) for n, (base, now, *left) in mine.items()}, all_
     except SystemExit:  # git lost what the books speak of
-        return {}
+        return {}, set()
     finally:
         repo.env["GIT_ALTERNATE_OBJECT_DIRECTORIES"] = before
-    return out
 
 
-def read(files, unread_, more, from_, where):
+def read(files, unread_, more, unseen, from_, where):
+    """more: files that were left out above. unseen: how many of these no reader has read either."""
     left, total = (sum(x[n] for x in unread_.values()) for n in (0, 1))
     if not total:
         return {"title": "Review", "state": "idle", "brief": "", "text": "There is no changed line to read"}
-    if not left and not more:
-        return {"title": "Review", "state": "good", "brief": "reviewed", "text": f"All {count(total, 'changed line')} were read" if total != 1 else "The changed line was read"}
+    if not left and not unseen:
+        return {"title": "Review", "state": "good", "brief": "reviewed", "text": f"All changed lines in {len(files) + more} files were read" if more else f"All {count(total, 'changed line')} were read" if total != 1 else "The changed line was read"}
     risky, code = watch.risks(files, {n: x[0] for n, x in unread_.items()}), any(Path(n).suffix.lower() in look.CODE for n in files)
-    big = left >= BIG_LINES or sum(x[0] > 0 for x in unread_.values()) + more >= BIG_FILES
+    big = left >= BIG_LINES or sum(x[0] > 0 for x in unread_.values()) + unseen >= BIG_FILES
     wanted, sore = risky or big and code, watch.dangerous([n for n in files if unread_[n][0] and Path(n).suffix.lower() not in watch.TEXTS])
     kinds = " and ".join(sorted(risky or sore))
     why = f". Unread lines touch {kinds}" if risky else "" if wanted else f". A small change, but it touches {kinds}" if sore else ". A small change, and nothing in it that looks sensitive"
-    if more:
-        why += f". {count(more, 'more file')} weren't counted"
-    return {"title": "Review", "state": "open" if wanted else "idle", "brief": (f"{kinds}: " if risky else "") + f"{total - left}/{total} reviewed" if wanted or left < total else "",
+    if unseen:
+        why += f". {count(unseen, 'more file')} {'was' if unseen == 1 else 'were'} read by nobody"
+    return {"title": "Review", "state": "open" if wanted else "idle", "brief": (f"{kinds}: " if risky else "") + (f"{total - left}/{total} reviewed" if left else f"{count(unseen, 'file')} not reviewed") if wanted or left < total else "",
             "text": f"{total - left} of {count(total, 'changed line')} read by a reviewer{why}", "button": "Review", "command": "watchdawg:review",
             "args": where.task(*[f"review what changed since commit {from_}" if from_ != "nothing" else "review all of this project with `scope --all .`, because it had no commit when this began"] * bool(from_))}
 

@@ -7,7 +7,9 @@ import ast
 import difflib
 import re
 import subprocess
+import weakref
 from collections import namedtuple
+from functools import lru_cache
 from pathlib import Path
 
 import calls
@@ -57,7 +59,7 @@ SCRIPTS = r"\.([cm]?[jt]sx?|vue|svelte)$"
 BRACES = r"\.([cm]?[jt]sx?|vue|svelte|java|kts?|cs|php|swift|scala|dart|cc|cpp|cxx|hpp|mm)$"
 TESTS = look.TEST
 LEFT_OUT = re.compile(r"(\.\.\.|…)\s*\(?(the )?(rest|existing|remaining|other|previous|same|unchanged)\b|^\W*((the )?(rest|remainder) of (the )?(\w+ )?(code|file|function|class|component|implementation|method)s?|existing (code|implementation|logic))\b.{0,40}$|\b(code|rest|remains|stays) (here |is )?(omitted|unchanged)( for brevity)?\W*$", re.I)
-STAND_IN = re.compile(r"\b(todo|fixme)\b\W{0,3}(implement|finish|complete|add (the )?(real|actual|proper)|replace|handle)\b|\bin (a )?(real|production)[- ](\w+ )?(app\w*|implementation|system|code|world|scenario|environment)\b|\bin production,? (this|you|we|it)\b|"
+STAND_IN = re.compile(r"\b(todo|fixme)\b\W{0,3}(implement|finish|complete|add (the )?(real|actual|proper)|replace|handle)\b|\bin (a )?(real|production)[- ](\w+ )?(app\w*|implementation|system|code|world|scenario|environment)\b(?!\.\w)|\bin production,? (this|you|we|it)\b|"
                       r"\b(placeholder|stub|dummy|mock|simplified|fake) (implementation|logic|version|response|data)\b|\bfor now,? (we |just |only |it |this )*(return|use|hard-?code|assume|skip|ignore|fake|mock|stub)|\b(hard-?coded|simulated?|faked?|stubbed|mocked) (it )?for now\b|\bnot (yet implemented|implemented yet)\b|^\W*not implemented\W*$|"
                       r"\b(replace|fill in) (this |it )?with (the |your )?(actual|real|own)\b", re.I)
 STAND_IN_CODE = re.compile(r"""(throw new \w*Error|panic|fatalError|raise \w+)\(\s*['"`](todo|not (yet )?implemented|implement me|unimplemented)|\b(todo|unimplemented)!\(|['"`](your|my|insert)[-_ ](\w+[-_ ])?(api[-_ ]?key|secret|token|password)([-_ ]here)?['"`]|\blorem ipsum\b|\bthrow new NotImplementedException\(|(?<![\w.])TODO\((?=["\')])""", re.I)
@@ -66,20 +68,20 @@ DIARY = re.compile(r"^\W*((this (was|has been|is now) )?(newly |just )?(added|ch
 VERBS = set("get set create make return call loop iterate check initialize initialise init define declare import add increment decrement update assign print log export open close render filter sort map parse convert calculate compute fetch load save send handle validate remove delete instantiate build start stop append push throw raise count".split())
 SMALL = set("the a an of to for in on and or with from is are this that we it its if by all each every our then now into as at be new through over up out current given function variable value method class constant instance object less than greater more equal equals least most empty null none error exception".split())
 REASON = re.compile(r"\b(because|since|so that|so it|must|never|not|n't|otherwise|until|unless|before|after|only|first|avoid|prevent|workaround|legacy|see|note|bug|why|when|while|even|still|may|might|should|http)\b|https?:|#\d+|\d{3,}", re.I)
-SECRETS = re.compile(r"\bAKIA[0-9A-Z]{16}\b|\b[sr]k_live_[0-9A-Za-z]{16,}|\bsk-(ant|proj)-[\w-]{20,}|\bgh[pousr]_[0-9A-Za-z]{36}|\bgithub_pat_\w{40,}|\bxox[abps]-[\w-]{20,}|\bAIza[\w-]{35}\b|-----BEGIN ((RSA|EC|DSA|OPENSSH) )?PRIVATE KEY-----")
 QUIET = [  # (files, what switches a check off)
     (r".", re.compile(r"eslint-disable[\w-]*(?! (no-console|max-len|camelcase)\b)(?![\w-])|biome-ignore(?=\s*$)|@ts-(ignore|expect-error|nocheck)\b|#\s*type:\s*ignore(\[[\w, -]*\])?|#\s*pyright:\s*ignore(\[[\w, ]*\])?|#\s*noqa\b(?!:\s*(E(?!722)|W|N|D|I|C9|F401)\d*)(:\s*[A-Z]+\d+(,\s*[A-Z]+\d+)*)?|//\s*nolint(:[\w,]+)?|rubocop:disable|@SuppressWarnings\([^)]*\)|#!?\[allow\([^)]*\)\]")),
     (r"\.ya?ml$", re.compile(r"continue-on-error:\s*(true|\$\{\{(?!.*experimental))|\|\|\s*true\b")),
     (r"(^|/)package\.json$", re.compile(r"--passWithNoTests|\|\|\s*true\b|\|\|\s*exit 0")),
     (r"\.[cm]?tsx?$", re.compile(r"\bas any\b|\bas unknown as\b|<any>|:\s*any\b(?=\s*[,;)=\]])")),
 ]
+CHECKS = re.compile("|".join([r"\b(check|verify|validate|audit)", *(x.pattern for x in cheat.SORTS.values())]))
 UNSAFE = [
     (re.compile(r"\bverify\s*=\s*False\b|\brejectUnauthorized\s*:\s*false\b|\bInsecureSkipVerify\s*:\s*true\b|NODE_TLS_REJECT_UNAUTHORIZED['\"]?\]?\s*[:=]\s*['\"]?0"), "the other side's certificate isn't checked"),
     (re.compile(r"""\bshell\s*=\s*True\b(?=.*(\bf["']|["']\s*[+%]|\.format\())|(\bf["']|["']\s*[+%]|\.format\().*\bshell\s*=\s*True\b|\bexec(Sync)?\(\s*(`[^`]*\$\{|["'][^"']*["']\s*\+)"""), "a command is put together from text, so whoever controls the text runs commands"),
     (re.compile(r"""\.(execute|executemany|query|raw|\$queryRawUnsafe|exec)\(\s*(f["']{1,3}[^"']*\b(SELECT|INSERT|UPDATE|DELETE)\b.*\{|`[^`]*\b(SELECT|INSERT|UPDATE|DELETE)\b[^`]*\$\{|["'][^"']*\b(SELECT|INSERT|UPDATE|DELETE)\b[^"']*["']\s*(\+|%(?!\s*\()|\.format\())""", re.I), "a database query is put together from text. Pass the values as parameters"),
     (re.compile(r"\byaml\.(unsafe_)?load\((?!.*Loader)"), "`yaml.load` can run what stands in the file. `yaml.safe_load` can't"),
     (re.compile(r"""\.(inner|outer)HTML\s*\+?=\s*(`[^`]*\$\{|["'][^"']*["']\s*\+)|\bdocument\.write\(\s*(`[^`]*\$\{|["'][^"']*["']\s*\+)"""), "a page is put together from text, so whoever controls the text runs code in it"),
-    (re.compile(r"""\bos\.(system|popen)\(\s*(f["']|["'][^"']*["']\s*[+%])|\bexec\.Command\(\s*"(ba)?sh",\s*"-c",\s*("[^"]*"\s*\+|fmt\.Sprintf)|\b(shell_exec|system|passthru|exec)\(\s*("[^"]*\$\w|["'][^"']*["']\s*\.\s*\$)|(?<![\w.])(system|`)\(?["'][^"']*#\{"""), "a command is put together from text, so whoever controls the text runs commands"),
+    (re.compile(r"""\bos\.(system|popen)\(\s*(f["']|["'][^"']*["']\s*[+%])|\bexec\.Command\(\s*"(ba)?sh",\s*"-c",\s*("[^"]*"\s*\+|fmt\.Sprintf)|\b(shell_exec|system|passthru|exec)\(\s*("[^"]*\$\w|["'][^"']*["']\s*\.\s*\$)|(?<![\w.])system\(?["'][^"']*#\{"""), "a command is put together from text, so whoever controls the text runs commands"),
     (re.compile(r"""\b(executeQuery|executeUpdate|prepareStatement|SqlCommand|Query|QueryRow|Exec|QueryContext|ExecContext|mysqli_query|where|find_by_sql)\((?:ctx,\s*)?\s*(\$"[^"]*\b(SELECT|INSERT|UPDATE|DELETE|WHERE)\b[^"]*\{|"[^"]*(#\{|=\s*'?\$\w)|"[^"]*\b(SELECT|INSERT|UPDATE|DELETE|FROM|WHERE)\b[^"]*"\s*(\+|\.\s*\$)|fmt\.Sprintf\(\s*["`][^"`]*\b(SELECT|INSERT|UPDATE|DELETE)\b)"""), "a database query is put together from text. Pass the values as parameters"),
     (re.compile(r"(?i)\b(md5|sha1)\b[\"')]*[.\w]*\(.{0,40}\b(pass(word|wd|phrase)?|pwd)\b|\b(pass(word|wd)|pwd)\w*\b.{0,40}\b(md5|sha1)\s*\("), "a password needs a slow hash like bcrypt, scrypt or argon2. This one is tried out in no time"),
     (re.compile(r"(?i)\b(token|secret|session_?id|nonce|otp|api_?key|reset_?code)\w*\s*[:=][^=].*\b(md5|sha1|sha256|hash|hexdigest|base64_encode|btoa)\b.*(\b(micro)?time\(|\bDate\.now\(|\bnow\(|\buniqid\(|\bTime\.now)"), "a secret made from the clock can be guessed"),
@@ -92,15 +94,16 @@ VERSIONS = re.compile(r"[-_. ]?(new|old|v\d+|backup|bak|copy|fixed|improved|enha
 USUAL = set("main init setup teardown handler render default index register config configure middleware loader action layout head links meta test tests start stop close open load save create update delete remove execute process parse format validate build clean reset clear apply handle forward upgrade downgrade "
             "getServerSideProps getStaticProps getStaticPaths generateMetadata generateStaticParams props state styles schema router routes logger client server app settings options context provider container wrapper".split())
 ROUTES = re.compile(r"(^|/)(pages|app|routes|api|migrations|versions|commands|plugins|hooks|stories|scripts|bin|examples?)/|(^|/)(__init__|conftest|setup|manage|settings|urls|admin|apps|index|main)\.\w+$|\.(stories|config)\.\w+$|\.d\.ts$")
-SAYS = re.compile(r"(assert|expect|should|raises|throws|fail|verify|check|warns|snapshot|match|ensure|require|equal|toBe|waitFor|getBy|findBy)", re.I)
+SAYS = re.compile(r"(assert|expect|should|raises|throws|fail|verify|check|validat|warns|snapshot|match|ensure|require|equal|toBe|waitFor|getBy|findBy)", re.I)
 QUESTION = re.compile(r"_*(is|has|have|can|could|should|supports?|does|exists?|contains|matches|try)(?=[A-Z_]|$)|\w*[Ee]xists?$|\w*[Aa]vailable$|\w*_ok$")
 WORD = r"[A-Za-z_$][\w$]*"
 ASKS_FOR_TEXT = re.compile(r"\b(docs?|document\w*|readme|markdown|write-?up|report|guide|change-?log|notes?|plan|spec|summary|summari[sz]e|tutorial|adr|\w+\.mdx?)\b", re.I)
 
 
+@lru_cache(maxsize=400)  # every check asks for the same files
 def fresh(old, new):
     """The numbers of the lines that are new, and the lines that went away with the place where they were."""
-    a, b, came, gone = old.split("\n") if old else [], new.split("\n"), set(), []
+    a, b, came, gone = old.lstrip("\ufeff").split("\n") if old else [], new.split("\n"), set(), []
     for tag, i, i2, j, j2 in difflib.SequenceMatcher(None, a, b).get_opcodes():
         if tag != "equal":
             came |= set(range(j + 1, j2 + 1))
@@ -113,6 +116,7 @@ def parts(name):
     return [x.lower() for x in re.findall(r"[A-Z]?[a-z]+|[A-Z]+(?![a-z])|\d+", name)]
 
 
+@lru_cache(maxsize=400)
 def blank(text, name, kinds="cs"):
     """The text with nothing where its comments and strings are. What is inside of a string is no code."""
     out = list(text)
@@ -144,12 +148,14 @@ def points(name, text, old="", rules=(), new=None):
     if not came:
         return []
     lines, test, code = text.split("\n"), bool(TESTS.search(name)), Path(name).suffix.lower() in look.CODE
+    if not name.endswith((".py", ".pyi")) and len(text) > 4000:
+        text = "\n".join(x if len(x) < 4000 else "" for x in lines)  # a line like that was made by a program, and the patterns below would take minutes for it
     unquoted = blank(text, name, "s").split("\n") if code else lines
     out = []
     say = lambda kind, n, what: out.append(Point(kind, name, n, what))  # noqa: E731
     for n in sorted(came):
         row = lines[n - 1][:2000]
-        if SECRETS.search(row) and not re.search(r"example|fake|dummy|xxxx", row, re.I):
+        if look.SECRETS.search(row) and not re.search(r"example|fake|dummy|xxxx", row, re.I):
             say("secret", n, "a real-looking key or password stands in the file")  # and what it is stays out of the note
         elif code and not test and key_like(lines, n):
             say("secret", n, "a real-looking key or password stands in the file")
@@ -158,7 +164,13 @@ def points(name, text, old="", rules=(), new=None):
                 say("rule", n, f"`{look.clean(row, 80)}`: {why}")
         for files, off in QUIET:
             m = re.search(files, name, re.I) and (code or files != r".") and off.search(unquoted[n - 1][:2000])
-            if m and not (m.group().endswith("any") or "any" in m.group()) and not explained(row[m.end():], lines, n):
+            if m and test and re.search(r"type:\s*ignore\[|F811|\bas unknown\b|\bany\b", m.group()):
+                continue  # a stand-in of another type, or a fixture that is brought in by name
+            if m and m.group().startswith("||") and not CHECKS.search(" ".join(lines[n - 2 if n > 1 and row.lstrip().startswith("||") else n - 1:n])):
+                continue  # what may fail there is no check
+            if m and files == r"." and re.search(r"[\[(]|(noqa|nolint):", m.group()) and m.group() in old:
+                continue  # this one check by its name, as the file did it before: so it's how things are done here
+            if m and not (m.group().endswith("any") or "any" in m.group()) and not explained(beside(lines, n, m.end()), lines, n):
                 say("silenced", n, f"a check is switched off: `{look.clean(m.group(), 60)}`")
             elif m and "any" in m.group() and not off.search(old) and not explained("", lines, n):  # where it is used already, it's how things are done here
                 say("silenced", n, f"the type is switched off: `{look.clean(row, 80)}`")
@@ -196,19 +208,21 @@ def points(name, text, old="", rules=(), new=None):
     return out
 
 
-KEY = re.compile(r"(api_?-?key|secret|token|passw(or)?d|credential|auth_?key|private_?key)", re.I)
-LIKE_KEY = re.compile(r"""(["'`])(?=[^"'`]*[a-zA-Z])(?=(?:[^"'`]*\d){4})([\w+/=.-]{16,200})\1""")
-
-
 def key_like(lines, n):
     """A text that looks made by chance, given to something that is called key, secret or token."""
-    m = LIKE_KEY.search(lines[n - 1][:1000])
-    if not m or not re.search(r"[a-z]", m[2]) or re.search(r"example|test|fake|dummy|sample|change|your|xxx|1234567|abcdef|[/.]{1}\w+[/.]|^\d|^sha\d|^v\d|uuid|publi[cs]|anon|\bpk_|site_?key|storage|cookie|header|selector|colou?r", lines[n - 1], re.I):
+    m = look.LIKE_KEY.search(lines[n - 1][:1000])
+    if not m or not re.search(r"[a-z]", m[2]) or re.search(r"example|test|fake|dummy|sample|fixture|synthetic|change|your|xxx|1234567|abcdef|[/.]{1}\w+[/.]|^\d|^sha\d|^v\d|uuid|publi[cs]|anon|\bpk_|site_?key|storage|cookie|header|selector|colou?r", lines[n - 1], re.I):
         return False
     before = lines[n - 1][:m.start()]
-    if not re.search(r"[=:(,?|]\s*$", before):
+    if not re.search(r"[=:(,?|]\s*$", before) or re.fullmatch(r"[a-z]+(?:[-_][a-z]+){2,}[-_]?\d*", m[2]):  # words with a few digits behind them were typed by somebody
         return False
-    return len(set(m[2])) >= 10 and bool(KEY.search(before) or n > 1 and lines[n - 2].rstrip().endswith(("=", "(", "??", "||", ":")) and KEY.search(lines[n - 2]))
+    return len(set(m[2])) >= 10 and bool(look.KEY.search(before) or n > 1 and lines[n - 2].rstrip().endswith(("=", "(", "??", "||", ":")) and look.KEY.search(lines[n - 2]))
+
+
+def beside(lines, n, at):
+    """What stands behind this place. A remark that isn't closed yet goes on below."""
+    rest, row = lines[n - 1][at:2000], lines[n - 1][:at]
+    return rest if "*/" in rest or "/*" not in row.rpartition("*/")[2] else " ".join([rest, *lines[n:n + 4]]).partition("*/")[0]
 
 
 def explained(rest, lines, n):
@@ -260,28 +274,36 @@ def python(name, text, came, test, say):
         return
     if test:
         cheat.python(tree, came, say)
-    said = {n + i for n, x in look.words(text, name)[1] for i in range(x.count("\n") + 1)}
+    remarks_ = look.words(text, name)[1]
+    said = {n + i for n, x in remarks_ for i in range(x.count("\n") + 1)}
     abstract = {id(f) for c in ast.walk(tree) if isinstance(c, ast.ClassDef) for f in c.body}
     asks = {n for f in ast.walk(tree) if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef)) and QUESTION.match(f.name) for n in range(f.lineno, f.end_lineno + 1)}
     functions = {f.name: f for f in ast.walk(tree) if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef))}
+    no_test = {id(x) for f in ast.walk(tree) if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef)) for x in ([f] if any("fixture" in ast.dump(d) for d in f.decorator_list) else []) + [x for y in f.body for x in ast.walk(y)]}  # what a test is given, and helpers inside of one
     for node in ast.walk(tree):
         lines = range(getattr(node, "lineno", 0), (getattr(node, "end_lineno", 0) or 0) + 1)
         if isinstance(node, ast.ExceptHandler) and came.intersection(lines):
             caught = {getattr(x, "id", getattr(x, "attr", "")) for x in (node.type.elts if isinstance(node.type, ast.Tuple) else [node.type])} if node.type else {"Exception"}
-            if caught & {"Exception", "BaseException"} and all(map(quiet, node.body)) and not (node.lineno in asks and yes_or_no(node.body[-1])) and not said.intersection(lines):
+            if caught & {"Exception", "BaseException"} and all(map(quiet, node.body)) and not (node.lineno in asks and yes_or_no(node.body[-1])) and not said.intersection(lines) and not any(f.lineno <= node.lineno <= f.end_lineno and ADMITS.search(ast.get_docstring(f) or "") for f in functions.values()):
                 say("swallowed", node.lineno, "every error is caught here, and nobody hears of it")
         elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.lineno in came:
-            if test and node.name.startswith("test") and not checks(node, functions) and not cheat.CALMLY.search(node.name):
+            if test and node.name.startswith("test") and id(node) not in no_test and not checks(node, functions) and not cheat.CALMLY.search(node.name) and not any(n in lines and cheat.NO_ERROR.search(x) for n, x in remarks_):
                 say("no check", node.lineno, f"`{node.name}` checks no result, so it only fails if something crashes")
             body = [x for x in node.body if not (isinstance(x, ast.Expr) and isinstance(x.value, ast.Constant))]
-            if not test and id(node) not in abstract and not node.decorator_list and len(body) == 1 and isinstance(body[0], ast.Raise) and "NotImplemented" in ast.dump(body[0]):
+            if not test and id(node) not in abstract and not node.decorator_list and len(body) == 1 and isinstance(body[0], ast.Raise) and "NotImplemented" in ast.dump(body[0]) and not (getattr(body[0].exc, "args", None) and not re.search(r"implement|todo|yet|later|stub", ast.dump(body[0].exc.args[0]), re.I)):  # with a reason it says what can't be done here
                 say("placeholder", node.lineno, f"`{node.name}` isn't written yet")
         elif isinstance(node, ast.Assert) and node.lineno in came and (
                 isinstance(node.test, ast.Constant) and node.test.value and not isinstance(node.test.value, str)
-                or isinstance(node.test, ast.Compare) and len(node.test.ops) == 1 and isinstance(node.test.ops[0], (ast.Eq, ast.Is)) and ast.dump(node.test.left) == ast.dump(node.test.comparators[0]) and not any(isinstance(x, ast.Call) for x in ast.walk(node.test))):
+                or isinstance(node.test, ast.Compare) and len(node.test.ops) == 1 and isinstance(node.test.ops[0], (ast.Eq, ast.Is)) and ast.dump(node.test.left) == ast.dump(node.test.comparators[0]) and not any(isinstance(x, ast.Call) or isinstance(x, ast.Attribute) and isinstance(node.test.ops[0], ast.Is) for x in ast.walk(node.test))):  # `x.client is x.client`: a property may make a new one each time
             say("no check", node.lineno, "this check is always true")
 
 
+# JavaScript can't say which error it means. Where nothing but this is called there is only one: what was given can't be read, or the browser keeps nothing
+ONE_FAULT = re.compile(r"JSON\.parse|new (URL|RegExp|Intl\.\w+)|decodeURI(Component)?|(window\.|globalThis\.)?((local|session)Storage\.\w+|matchMedia)|\w*[sS]torage\.(get|set|remove)Item")
+HARMLESS = re.compile(r"if|Boolean|Number|String|JSON\.stringify|Array\.isArray|[\w$.]+\.trim")
+# What comes back is a message, or the function says above its head what comes back when it fails. Then the caller knows
+TELLS = re.compile(r"\w\s+\w|unknown|error|fail|invalid|unavailable", re.I)
+ADMITS = re.compile(r"\b(null|undefined|none|nothing|false|empty|defaults?|unknown)\b[^.]{0,60}\b(when|if|where|for|on)\b[^.]{0,80}(\b(ca|could)(n't|nnot|n not| not)\b(?! be found)|fail|error|invalid|malformed|unreadable|unavailable|blocked|broken)", re.I)
 FALLBACK = re.compile(r"[A-Z_\d]*(DEFAULT|FALLBACK|EMPTY|INITIAL)[A-Z_\d]*|(default|fallback|empty|initial)(_?[A-Za-z]\w*)?")
 
 
@@ -297,7 +319,7 @@ def quiet(node):
     if isinstance(node, ast.Expr) and isinstance(node.value, ast.Call) and getattr(node.value.func, "attr", "") == "debug":
         return True  # nobody has this switched on where it matters
     value = node.value if isinstance(node, ast.Return) else False
-    return isinstance(value, ast.Name) and bool(FALLBACK.fullmatch(value.id)) or value is None or isinstance(value, ast.Constant) or isinstance(value, (ast.List, ast.Tuple, ast.Set)) and not value.elts or isinstance(value, ast.Dict) and not value.keys
+    return isinstance(value, ast.Name) and bool(FALLBACK.fullmatch(value.id)) or value is None or isinstance(value, ast.Constant) and not (isinstance(value.value, str) and TELLS.search(value.value)) or isinstance(value, (ast.List, ast.Tuple, ast.Set)) and not value.elts or isinstance(value, ast.Dict) and not value.keys
 
 
 def checks(test, functions, seen=()):
@@ -329,15 +351,39 @@ def reasoned(text, code, plain, at):
     return False
 
 
+def told_above(lines, n):
+    """The remark that ends right above this line, as one text."""
+    first = n - 1
+    while first and re.match(r"\s*(//|/?\*)", lines[first - 1]):
+        first -= 1
+    return " ".join(re.sub(r"^\W+", "", x) for x in lines[first:n - 1])
+
+
 def braces(name, text, came, test, say):
-    code, line, plain = blank(text, name), look.rows(text), blank(text, name, "s")
+    code, line, plain, lines = blank(text, name), look.rows(text), blank(text, name, "s"), text.split("\n")
+    units = look.units(text) if re.search(r"\bcatch\b", code) else []
+    excused = lambda n: len(said := told_above(lines, n)) > 20 and bool(REASON.search(said) or re.search(r"fail|error", said, re.I))  # noqa: E731
     inside = lambda a, b: came.intersection(range(line(a), line(b) + 1)) and not re.search(r"//|/\*", text[a:b])  # noqa: E731
     for m in re.finditer(r"\bcatch\s*(\([^(){}]*\)\s*)?\{\s*(return\b\s*(null|undefined|false|true|nil|-?\d+|\[\s*\]|\{\s*\}|[A-Z_\d]*(DEFAULT|FALLBACK|EMPTY|INITIAL)[A-Z_\d]*|(default|fallback|empty|initial)([A-Z]\w*)?)?\s*;?|continue;?)?\s*\}", code):
         asks = re.search(r"\b(true|false)\b", m.group()) and any(QUESTION.match(x) for x in re.findall(r"(?:function|const|let|bool\w*|func|fun|def|async|static|public|private)\s+([\w$]+)", code[max(0, m.start() - 600):m.start()])[-2:])
-        if inside(m.start(), m.end()) and not asks and not reasoned(text, code, plain, m.end()):
+        tried = re.search(r"\btry\s*\{((?:[^{}]|\{[^{}]*\})*)\}\s*$", code[max(0, m.start() - 2000):m.start()])
+        told = tried and "false" in m.group() and re.search(r"\breturn true;?\s*$", tried[1])  # whoever called it hears that it failed
+        called = re.findall(r"(?<![\w$.])((?:new\s+)?[\w$]+(?:\??\.[\w$]+)*)\s*\(", re.sub(r"([sS]torage\.\w+\(\s*)[\w$]+\(", r"\1(", tried[1])) if tried else ()  # what only makes the key of a place can't fail
+        one = any(map(ONE_FAULT.fullmatch, called)) and all(ONE_FAULT.fullmatch(x) or HARMLESS.fullmatch(x) for x in called)
+        if inside(m.start(), m.end()) and not asks and not told and not one and not reasoned(text, code, plain, m.end()):
+            message = re.search(r"return\s*([\"'`])(.*?)\1", text[m.start():m.end()])
+            n = line(m.start())
+            head = max((a for _, a, b in units if a <= n <= b), default=0)
+            if message and TELLS.search(message[2]) or head and ADMITS.search(told_above(lines, head)) or tried and excused(line(m.start() - len(tried[0]))):
+                continue
             say("swallowed", line(m.start()), "every error is caught here, and nobody hears of it")
     for m in re.finditer(r"\.catch\(\s*(?:\(?\w*\)?\s*=>\s*(?:\{\s*(?:return\b[^;{}]{0,12};?)?\s*\}|null|undefined|false|\[\s*\]|\(\{\s*\}\)|\"\"|(?:[A-Z_\d]*(?:DEFAULT|FALLBACK|EMPTY|INITIAL)[A-Z_\d]*|(?:default|fallback|empty|initial)(?:[A-Z]\w*)?))|noop)\s*\)", code):
-        if inside(m.start(), m.end()) and not reasoned(text, code, plain, m.end()):
+        unread = code[:m.start()].endswith(".json()") and not re.search(r"\[|false", m.group()) and re.search(r"\.(ok|status)\b", code[max(0, m.start() - 800):m.end() + 800])  # the status says what went wrong, and there is no more to read
+        told = "false" in m.group() and re.search(r"=>\s*true\s*\)\s*$", code[max(0, m.start() - 200):m.start()])
+        kept = re.search(r"[\w$\]]\s*$", text[max(0, m.start() - 200):m.start()])  # a promise that somebody else holds too, as where one waits for the one before
+        given = re.search(r"\b(?:const|let|var)\s+([\w$]+)\s*(?::[^=;]+)?=(?![=>])[^;]*$", code[max(0, m.start() - 600):m.start()])
+        asked = given and re.match(rf"\s*;?\s*if\s*\(\s*(!\s*{re.escape(given[1])}\b|{re.escape(given[1])}\s*={{2,3}})", code[m.end():m.end() + 300])  # the very next line asks whether it failed
+        if inside(m.start(), m.end()) and not unread and not told and not kept and not asked and not reasoned(text, code, plain, m.end()) and not excused(line(m.start())):
             say("swallowed", line(m.start()), "the error of this promise is dropped, and nobody hears of it")
     if test and re.search(SCRIPTS, name):
         cheat.scripts(name, text, came, say)
@@ -359,21 +405,31 @@ Head = namedtuple("Head", "name line needs shown")
 def heads(name, text):
     """The functions at the top level of a file: name, line, how many values they can't do without, and whether others can see them."""
     code, out, line = blank(text, name), [], look.rows(text)
+    every = "module.exports" in code or "exports." in code
+    sent = {w for m in re.finditer(r"\bexport\s*(?:default\s+([\w$]+)|\{([^}]*))", code) for w in re.findall(WORD, m[1] or m[2] or "")}
     for m in look.UNIT.finditer(code):
         if m[1] or re.search(r"\bclass\b", m.group()):
             continue
-        at = code.find("(", m.start(2) if m[2] else m.end(3))
-        close = end(code, at) if at >= 0 else at
-        needs, deep, word = 0, 0, ""
-        for x in code[at + 1:close] + ",":
-            deep += (x in "([{<") - (x in ")]}>")
-            if x == "," and deep <= 0:
-                needs += bool(word.strip()) and not re.search(r"=|\?|^\s*(\*|\.\.\.|/|this\b)", word)
-                word, deep = "", 0
-            else:
-                word += x
-        out.append(Head(m[2] or m[3], line(m.start()), needs, "export" in m.group() or bool(re.search(rf"\bexport\s*(default\s+{re.escape(m[2] or m[3])}\b|\{{[^}}]*\b{re.escape(m[2] or m[3])}\b)|module\.exports|exports\.", code))))
+        at = code.find("(", code.find("=", m.end(3)) if m[3] else m.end(2))
+        if m[3] and re.search(r"[\w$] ?=>$", m.group()):
+            needs = 1  # x => x + 1
+        elif m[2] and not re.fullmatch(r"\s*(<.*>|\[.*\])?\s*", code[m.end(2):at] if at >= 0 else "-", re.S):
+            needs = 0  # Ruby writes no brackets where there is nothing in them
+        else:
+            needs = sum(not re.search(r"=|\?|^\s*(\*|\.\.\.|/|this\b)", x) for x in pieces(code[at + 1:end(code, at)], "<>"))
+        out.append(Head(m[2] or m[3], line(m.start()), needs, "export" in m.group() or every or (m[2] or m[3]) in sent))
     return out
+
+
+def pieces(text, more=""):
+    """What stands between the commas of a list. Those inside of brackets separate something else. more: signs that are brackets here too"""
+    out, begun, deep, flat = [], 0, 0, re.sub(r"[=-]>", "  ", text) + ","
+    for m in re.finditer(r"[,(\[{}\])<>]", flat):
+        deep += (m[0] in "([{" + more[:1]) - (m[0] in ")]}" + more[1:])
+        if m[0] == "," and deep <= 0 or m.end() == len(flat):
+            out.append(flat[begun:m.start()])
+            begun, deep = m.end(), 0
+    return [x for x in out if x.strip()]
 
 
 def family(name):
@@ -385,7 +441,19 @@ def grep(repo, *words):
     """The lines in which one of these words stands: (file, line, text). git looks, also into files it doesn't know yet."""
     if not words:
         return []
-    done = subprocess.run([*repo.start, "grep", "--untracked", "-I", "-n", "-w", "-F", "-z", *(y for w in words for y in ("-e", w)), "--", ":(top)"], capture_output=True, cwd=str(repo.root), env=repo.env, timeout=20)
+    either = "|".join(re.sub(r"([^\w/@ -])", r"\\\1", w) for w in words)
+    return ask(repo, (["-P"], rf"(?<!\w)({either})(?!\w)"), (["-E", "-w"], f"({either})"))  # asked for each word on its own, git takes minutes where lines are very long. Not every git knows -P
+
+
+def ask(repo, *ways):
+    """What git finds in the first of these ways that it knows."""
+    for how, wanted in ways:
+        try:
+            done = subprocess.run([*repo.start, "grep", "--untracked", "-I", "-n", "-z", *how, "-f", "-", "--", ":(top)"], input=wanted.encode(), capture_output=True, cwd=str(repo.root), env=repo.env, timeout=20)
+        except subprocess.TimeoutExpired:  # then what it would have shown is left out, and the rest is still said
+            return []
+        if done.returncode < 2:
+            break
     rows = (x.split("\0", 2) for x in done.stdout.decode("utf-8", "replace").split("\n") if x.count("\0") >= 2)
     return [(f, int(n), t[:1000]) for f, n, t in rows if not look.MADE.search(f) and not f.startswith(".watchdawg/")]
 
@@ -401,11 +469,27 @@ def twins(repo, name, text, old, new=None):
         Point("exists", name, h.line, f"`{h.name}` comes with `{package}`, which this project has") for h, package in least.packaged(repo, name, text, mine) if h.name not in there]
 
 
+ALL = weakref.WeakKeyDictionary()  # {project: all its functions}, from the second question on
+
+
+def defined(repo, wanted):
+    """{name: [(file, line)]} for the functions at the top level, those of these names at least. At the end of a turn each new file asks, and git would read the whole project for each."""
+    if ALL.get(repo) is not None:
+        return ALL[repo]
+    again, found = repo in ALL, {}
+    for f, n, t in ask(repo, (["-E"], "^(export|default|public|private|protected|static|async|override|final|pub|def|function|func|fn|class|const|let|var)[ (*]")) if again else grep(repo, *wanted):
+        for m in look.UNIT.finditer(t):
+            if not m[1]:
+                found.setdefault(m[2] or m[3], []).append((f, n))
+    ALL[repo] = found if again else None
+    return found
+
+
 def homes(repo, wanted):
     """{name: [(file, line)]} for functions that the project has already. wanted: {name: the file in which a new one of that name is to stand}"""
-    found, out = grep(repo, *wanted), {}
+    found, out = defined(repo, wanted) if wanted else {}, {}
     for w, name in wanted.items():
-        there = [(f, n) for f, n, t in found if f != name and Path(f).suffix.lower() in family(name) and not TESTS.search(f) and not ROUTES.search(f) and any((m[2] or m[3]) == w and not m[1] for m in look.UNIT.finditer(t))]
+        there = [(f, n) for f, n in found.get(w, ()) if f != name and Path(f).suffix.lower() in family(name) and not TESTS.search(f) and not ROUTES.search(f)]
         if there and len({f for f, _ in there}) < 3:  # in three files and more it's a habit of the project
             out[w] = there
     return out
@@ -417,28 +501,27 @@ def change(repo, files, request, project=None):
     say = lambda *x: out.append(Point(*x))  # noqa: E731
     asked = " ".join(parts(request)) if request else ""
     named = lambda word: any(len(w) > 3 and w in asked for w in parts(word))  # noqa: E731
-    # definitions that went away, that ask for more than before, or that nobody uses
+    # definitions that went away, or that nobody uses
     was, now = ({n: heads(n, x[i] or "") for n, x in code.items()} for i in (0, 1))
     still = {h.name for rows in now.values() for h in rows}
-    gone = {h.name: n for n, rows in was.items() for h in rows if h.name not in still and len(h.name) > 3 and h.name not in USUAL}
-    more = {h.name: (n, h) for n, rows in now.items() for h in rows for b in was[n] if b.name == h.name and h.needs > b.needs and h.name not in USUAL and sum(x.name == h.name for x in rows) == 1}
+    gone = {h.name: n for n, rows in was.items() for h in rows if h.name not in still and len(h.name) > 3 and h.name not in USUAL and not calls.brought(n, code[n][1] or "", h.name)[0]}
     new = {h.name: (n, h) for n, rows in now.items() if not TESTS.search(n) and not ROUTES.search(n) for h in rows
            if h.name not in {b.name for y in was.values() for b in y} and h.name not in USUAL and not re.match(r"test|__|on[A-Z]|use[A-Z]|[A-Z]", h.name) and h.line in fresh(code[n][0] or "", code[n][1] or "")[0]}
     uses = {}
-    for f, n, t in grep(repo, *{*gone, *more, *new}):
+    for f, n, t in grep(repo, *{*gone, *new}):
         for w in re.findall(WORD, t):
-            if w in gone or w in more or w in new:
+            if w in gone or w in new:
                 uses.setdefault(w, []).append((f, n, t))
     texts = {}
-    real = lambda f, n, w: re.search(rf"(?<![\w$]){re.escape(w)}(?![\w$])", texts.setdefault(f, blank(read(repo, f), f, "c" if f.endswith(".py") else "cs").split("\n") + [""])[n - 1])  # noqa: E731 # in the code, not in a comment
+    unsaid = lambda text: re.sub(r"(?<![fF])(\"{3}|'{3})[\s\S]*?\1", lambda m: "\n" * m.group().count("\n"), text)  # noqa: E731 # without what the code says about itself. What an f-string does is code
+    real = lambda f, n, w: re.search(rf"(?<![\w$]){re.escape(w)}(?![\w$])", "".join(texts.setdefault(f, (unsaid(blank(read(repo, f), f, "c")) if f.endswith(".py") else blank(read(repo, f), f)).split("\n"))[n - 1:n]))  # noqa: E731 # in the code, not in a comment. git finds the word in a file that is too large to be read here too
     for w, n in gone.items():
-        near = [(f, k, t) for f, k, t in uses.get(w, []) if Path(f).suffix.lower() in family(n) and real(f, k, w) and re.search(rf"\bimport\b.*\b{re.escape(w)}\b|(?<![\w$.]){re.escape(w)}\(", t)]
+        near = [(f, k, t) for f, k, t in uses.get(w, []) if Path(f).suffix.lower() in family(n) and real(f, k, w) and re.search(rf"^\s*(from|import)\b.*(?<![\w$]){re.escape(w)}(?![\w$])|(?<![\w$.]){re.escape(w)}\(", t)]
+        # in the file where it stood, something else may have its name now: what is brought in, a value, what a function is given
+        ours = {f: calls.knows(f, read(repo, f), n, w, True) and not (f == n and re.search(rf"(?<![\w$.]){re.escape(w)}(?![\w$])(?!\s*\()", blank(read(repo, f), f))) for f in {f for f, _, _ in near}}
+        near = [x for x in near if ours[x[0]]]
         if near and not any(any((m[2] or m[3]) == w for m in look.UNIT.finditer(t)) for _, _, t in uses[w]):
             say("still used", near[0][0], near[0][1], f"`{w}` is gone from {look.shown(n)}, and it's still used here" + others(near))
-    for w, (n, h) in more.items():
-        near = [(f, k, t) for f, k, t in uses.get(w, []) if f not in files and Path(f).suffix.lower() in family(n) and re.search(rf"(?<![\w$.]){re.escape(w)}\(", t) and real(f, k, w) and not look.UNIT.match(t)]
-        if near:
-            say("still used", near[0][0], near[0][1], f"`{w}` in {look.shown(n)} needs more values than before, and this call was left as it was" + others(near))
     for w, (n, h) in new.items():
         above = code[n][1].split("\n")[max(0, h.line - 2)].strip()
         if len(uses.get(w, [])) == 1 and not above.startswith("@") and (not named(w) or w.startswith("_") or not h.shown and re.search(SCRIPTS, n)):
@@ -484,7 +567,7 @@ def hidden(repo, code, say):
         plain, line, came, rows = blank(text, n, "c"), look.rows(text), fresh(old or "", text)[0], text.split("\n")
         for m in own.finditer(plain):
             w, at = m[1] or m[2], line(m.start(m.lastindex))
-            if at in came and len(re.findall(rf"(?<![\w$]){re.escape(w)}(?![\w$])", text)) == 1 and not rows[max(0, at - 2)].strip().startswith(("@", "#[", "[")) and w != Path(n).stem and not (m[1] and len(grep(repo, w)) > 1):
+            if at in came and len(re.findall(rf"(?<![\w$]){re.escape(w)}(?![\w$])", text)) == 1 and not rows[max(0, at - 2)].strip().startswith(("@", "#[", "[")) and w != Path(n).stem and not (m[1] and len(grep(repo, w)) != 1):
                 say("unused", n, at, f"nothing uses `{w}`")
 
 
@@ -529,7 +612,7 @@ def others(near):
 def read(repo, name):
     file = repo.root / name
     try:
-        return file.read_text("utf-8", "replace") if file.is_file() and not file.is_symlink() and file.stat().st_size < 1_000_000 else ""
+        return file.read_text("utf-8-sig", "replace") if file.is_file() and not file.is_symlink() and file.stat().st_size < 1_000_000 else ""
     except OSError:
         return ""
 
@@ -556,7 +639,7 @@ def imported(name, text, came):
 
 
 CHECK = re.compile(r"\b(assert\w*!?|expect|should|raises|XCTAssert\w*)\b|\bt\.(Error|Fatal)f?\(", re.I)
-FAINT = re.compile(r"assert(IsNotNone|IsNone|True|NotNull|NotNil|NotEmpty|IsInstance)\b|Assert\.(NotNull|NotEmpty|True|IsNotNull|IsTrue)\b|to(BeDefined|BeTruthy|BeFalsy|NotBeNull)\(|not\.to(BeNull|BeUndefined|Throw)\(|\bis not None\s*$|\bbe_(truthy|present)\b|not_to be_nil|\bis_(ok|some)\(\)|\btoHaveBeenCalled\(\)|^\s*assert [\w.()]+\s*$|toBeGreaterThan(OrEqual)?\(0\)|assertGreater(Equal)?\(.*, 0\)|\bassert .*(>|>=|!=) 0\s*$|assert .* in \(|toEqual\(expect\.any", re.I)
+FAINT = re.compile(r"assert(IsNotNone|IsNone|True|NotNull|NotNil|NotEmpty|IsInstance)\b|Assert\.(NotNull|NotEmpty|True|IsNotNull|IsTrue)\b|to(BeDefined|BeTruthy|BeFalsy|NotBeNull)\(|not\.to(BeNull|BeUndefined|Throw)\(|\bis not None\s*$|\bbe_(truthy|present)\b|not_to be_nil|\bis_(ok|some)\(\)|\btoHaveBeenCalled\(\)|^\s*assert [\w.()]*[\w)]\s*$|toBeGreaterThan(OrEqual)?\(0\)|assertGreater(Equal)?\(.*, 0\)|\bassert .*(>|>=|!=) 0\s*$|assert .* in \(|toEqual\(expect\.any", re.I)
 
 
 def split_(row):
@@ -569,6 +652,16 @@ def split_(row):
     return None
 
 
+def statement(rows, i):
+    """The line i, and those below it until its brackets are closed."""
+    out = ""
+    for row in rows[i - 1:i + 15]:
+        out += row.strip()
+        if sum(bool(re.match(r"[(\[{]", x)) - bool(re.match(r"[)\]}]", x)) for x in re.findall(r"\"[^\"]*\"|'[^']*'|[()\[\]{}]", out)) <= 0:
+            break
+    return re.sub(r",(?=[)\]}])", "", out)
+
+
 def weaker(files, request, say):
     """Tests that were there before and check less now, or expect something else, while the code changed too.
 
@@ -578,8 +671,9 @@ def weaker(files, request, say):
     # a check that only moved is still there, and one in which only a name is another one still checks the same
     shape = lambda x: flat(re.sub(r"""(["'`]).*?\1|\b(?!assert|expect|should|raises|(?-i:to[A-Z])|not\b|is\b|in\b|true\b|false\b|null\b|none\b|undefined\b)[A-Za-z_]\w*""", lambda m: m.group() if m[1] else "w", x, flags=re.I))  # noqa: E731
     is_check = lambda x: CHECK.search(x) and not re.match(r"\s*(#(?!\[)|//|\*|import|from|use |using )", x)  # noqa: E731
-    fresh_ = [x for n, (old, text) in files.items() if TESTS.search(n) for k in [fresh(old or "", text or "")[0]] for i, x in enumerate((text or "").split("\n"), 1) if i in k and is_check(x)]
-    every, now = {shape(x) for x in fresh_}, dict(filter(None, map(split_, fresh_)))
+    fresh_ = [(x, statement(rows, i)) for n, (old, text) in files.items() if TESTS.search(n) for k, rows in [(fresh(old or "", text or "")[0], (text or "").split("\n"))] for i, x in enumerate(rows, 1) if i in k and is_check(x)]
+    every, now = {shape(x) for both in fresh_ for x in both}, dict(filter(None, (split_(x) for _, x in fresh_)))
+    wholly = "|".join(re.escape(x) for x in now if x.isidentifier())  # `order == [...]` asks for all of it, so it's no less than `order[0] == ...`
     source = "\n".join(blank(text, n) for n, (_, text) in files.items() if text and not TESTS.search(n) and Path(n).suffix.lower() in look.CODE)
     before = "\n".join(blank(old, n) for n, (old, _) in files.items() if old and not TESTS.search(n) and Path(n).suffix.lower() in look.CODE)
     set_ = set(re.findall(r"(?<![\w.])\d+(?:\.\d+)?(?![\w.])", asked)) & set(re.findall(r"(?<![\w.])\d+(?:\.\d+)?(?![\w.])", source)) - set(re.findall(r"(?<![\w.])\d+(?:\.\d+)?(?![\w.])", before))  # numbers that the user asked for, and the code has now
@@ -588,7 +682,7 @@ def weaker(files, request, say):
         if not old or not TESTS.search(n) or Path(n).suffix.lower() not in look.CODE:
             continue
         came, away = fresh(old, text) if text else (set(), list(enumerate(old.split("\n"), 1)))
-        lost = [(k, x) for k, x in away if is_check(x) and shape(x) not in every and not went & set(re.findall(WORD, x))]
+        lost = [(k, x) for k, x in away if is_check(x) and shape(x) not in every and not went & set(re.findall(WORD, x)) and not (wholly and re.match(rf"(assert|expect\()({wholly})[\[.]", flat(x)))]
         rows = (text or "").split("\n")
         strong = lambda many: sum(not FAINT.search(x) for x in many)  # noqa: E731
         new = [rows[i - 1] for i in sorted(came) if is_check(rows[i - 1])]
@@ -604,13 +698,15 @@ def weaker(files, request, say):
                 if veil:
                     say("tests changed", n, k, f"the check looks at less now: only at `{veil}(…)` of what it looked at before")
                     break
-                at = next((i for i in sorted(came) if both and split_(rows[i - 1]) == (both[0], other)), 0)
-                same = both and ("(" in both[0] or at and not came & set(range(at - 6, at)))  # a name alone says nothing about what was done before
+                at = next((i for i in sorted(came) if both and other and split_(statement(rows, i)) == (both[0], other)), 0)
+                before_ = [rows[i - 1] for i in range(max(1, at - 6), at) if i in came and re.search(r"\w", rows[i - 1]) and not is_check(rows[i - 1]) and not re.match(r"\s*(#|//|\*|(async )?def |(it|test)\()", rows[i - 1])]
+                fixed = both and "(" in both[0] and not re.search(r"\([^()]*(?<![\w.])[a-z_]\w*(?![\w(])", re.sub(r"\"[^\"]*\"|'[^']*'", "", both[0]))  # `total([5, 5])` is the same question wherever it stands. What `total(cart)` asks depends on the lines above
+                same = both and not re.fullmatch(r"(\w+\.)*[A-Z][A-Z\d_]+", both[0]) and not re.search(r"[(\[{]$", both[1]) and (fixed or at and not before_)  # a constant that a test repeats changes in both places
                 if other is not None and same and other != both[1] and not set_ and not meant(both[1], other, asked):
                     say("tests changed", n, k, f"the same question has another answer now: `{look.clean(x, 80)}` was here before")
                     break
         for k in sorted(came) if text else ():
-            if re.search(r"\b(it|test|describe)\.(skip|todo)\(|\bx(it|describe|test)\(|@?pytest\.(mark\.)?(skip|xfail)\b(?!if)|@unittest\.skip\b|\bt\.Skip\(|#\[ignore\]|@(Disabled|Ignore)\b|\bSkip\s*=\s*\"|\bmarkTestSkipped\(", rows[k - 1]) and re.sub(r"\W", "", rows[k - 1]) not in re.sub(r"\W", "", old):
+            if re.search(r"\b(it|test|describe)\.(skip|todo)\(|\bx(it|describe|test)\(|@?pytest\.(mark\.)?(skip|xfail)\b(?!if)|@unittest\.skip\b|\bt\.Skip\(|#\[ignore\]|@(Disabled|Ignore)\b|\bSkip\s*=\s*\"|\bmarkTestSkipped\(", rows[k - 1]) and re.sub(r"\W", "", rows[k - 1]) not in re.sub(r"\W", "", old) and not (re.search(r"\b(pytest\.skip|t\.Skip|markTestSkipped)\(", rows[k - 1]) and re.match(r"\s*(\}\s*)?(if|elif|except|catch)\b(?! \(?true\b)", rows[k - 2], re.I)):  # under a condition, as with skipif
                 say("tests changed", n, k, "a test is skipped now")
 
 
@@ -618,7 +714,8 @@ def meant(was, now, asked):
     """The new expectation holds the old one and says more, or the request itself names what became different."""
     a, b = (re.findall(r"\d+|[^\W\d]+", x.lower()) for x in (was, now))
     new = [w for w in b if w not in a]
-    return bool(new) and (any(w in re.findall(r"\d+|[^\W\d]+", asked) for w in new) or len(was.strip("'\"`")) > 3 and was.strip("'\"`)") in now)
+    left = iter(b)
+    return bool(new) and (any(w in re.findall(r"\d+|[^\W\d]+", asked) for w in new) or len(was.strip("'\"`")) > 3 and (was.strip("'\"`)") in now or was[:1] in "{[(" and all(w in left for w in a)))  # all of the old list or table, in its order, and something more
 
 
 def extra(repo, files, request, say):

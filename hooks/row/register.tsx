@@ -21,18 +21,20 @@ const SIGN = { good: '✓', bad: '✗', open: '○', idle: '·' } as const
 const COLOR = { good: 'success', bad: 'error', open: 'warning', idle: 'inactive' } as const
 
 let isDrawn = false // then the row says what a message would say otherwise
+let isKnown = false // what row.py heard last about that
 let asked = 0 // questions so far. An answer to an earlier one than the last comes too late
 let turns = 0 // counts beginnings and ends, so that what takes a while can tell whether another turn has begun
 let level: unknown // the plugin's own setting `watch`. A hook gets it from Claude Code, a program that we start doesn't
-let isSilent = false // it has said already that it gets no answer
+let told: string | undefined // the fault that was said last, so that the same one isn't said after each turn
 const LIMIT = 10 // seconds for one answer. The next prompt waits for it, and gives up after 15
 const NO_ANSWER = `Watchdawg gave no answer within ${LIMIT} seconds, or could not start. It needs Python 3.9 or newer, and git`
 
 /** Asks row.py for the state of things. `more`: how the turn ended, or which button of the row itself was pressed. */
 const ask = async ($: EngineInterface, more: { ended?: string; do?: string; root?: string; gate?: string } = {}): Promise<{ now: Board | null; fault?: string }> => {
+  isKnown = isDrawn
   const python = (await $.env.get('WINDIR')) ? 'python' : 'python3'
-  const event = { hook_event_name: 'Row', session_id: await $.session.id(), cwd: await $.session.cwd(), drawn: isDrawn, watch: level, ...more }
-  const { stdout } = await $.process.run([python, `${$.plugin.root}/skills/review/scripts/watch.py`], {
+  const event = { hook_event_name: 'Row', session_id: await $.session.id(), cwd: await $.session.cwd(), drawn: isKnown, watch: level, ...more }
+  const { stdout } = await $.process.run([python, '-E', `${$.plugin.root}/skills/review/scripts/watch.py`], {
     stdin: JSON.stringify(event),
     timeoutMs: LIMIT * 1000,
   })
@@ -45,9 +47,9 @@ const ask = async ($: EngineInterface, more: { ended?: string; do?: string; root
 const refresh = async ($: EngineInterface, more: Parameters<typeof ask>[1] = {}) => {
   const mine = ++asked
   let { now, fault = NO_ANSWER } = await ask($, more).catch(() => ({ now: null, fault: undefined })) // said in the next line
-  if (!now && (more.do || !isSilent)) $.ui.toast(fault)
+  if (!now && (more.do || fault !== told)) $.ui.toast(fault)
   if (!now && more.do && mine === asked) now = (await ask($).catch(() => ({ now: null }))).now // that it failed is said already
-  isSilent = !now
+  told = now ? undefined : fault
   if (!now || now.hidden) isDrawn = false
   if (mine === asked) await update($, board, () => now)
   return now
@@ -83,6 +85,7 @@ export const register: Register = (on, options) => {
     if (!e.agentId) {
       turns++
       await update($, isWorking, () => true)
+      if (isDrawn !== isKnown) void refresh($) // it was asked for before anybody could see it. Else this turn ends with a message that says the same
     }
     return next(e)
   })
@@ -95,6 +98,7 @@ export const register: Register = (on, options) => {
 
   on('session.end', async ($, e, next) => {
     asked++
+    isDrawn = false // after /clear no session starts, so the next turn asks for the row
     await update($, board, () => null)
     await update($, isOpen, () => false)
     await update($, isWorking, () => false)
@@ -105,8 +109,9 @@ export const register: Register = (on, options) => {
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     const now = await read($, board)
     // Not every app sends all that the types promise, and a fault in here would only make the row vanish. So it relies on nothing
-    isDrawn = Boolean(now && !now.hidden && !e.props?.hasSurvey && !e.props?.view?.agentId)
-    if (!now || now.hidden || !isDrawn) return next(e)
+    const isMine = !e.props?.hasSurvey && !e.props?.view?.agentId
+    isDrawn = Boolean(now && !now.hidden && isMine && !e.props?.isCollapsed) // folded away it is still there, but nobody sees it
+    if (!now || now.hidden || !isMine) return next(e)
 
     const { Box, Button, Text } = $.ui.resolve(e)
     const Svg = e.surface === 'terminal' ? null : $.ui.resolve(e).Svg

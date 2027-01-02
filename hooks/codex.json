@@ -6,7 +6,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "p=python3; [ -n \"$WINDIR\" ] && p=python; command -v \"$p\" >/dev/null || exit 0; exec \"$p\" \"${PLUGIN_ROOT}/skills/review/scripts/watch.py\"",
+            "command": "p=python3; [ -n \"$WINDIR\" ] && p=python; command -v \"$p\" >/dev/null || exit 0; exec \"$p\" -E \"${PLUGIN_ROOT}/skills/review/scripts/watch.py\"",
             "timeout": 15
           }
         ]
@@ -17,7 +17,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "p=python3; [ -n \"$WINDIR\" ] && p=python; command -v \"$p\" >/dev/null || exit 0; exec \"$p\" \"${PLUGIN_ROOT}/skills/review/scripts/watch.py\"",
+            "command": "p=python3; [ -n \"$WINDIR\" ] && p=python; command -v \"$p\" >/dev/null || exit 0; exec \"$p\" -E \"${PLUGIN_ROOT}/skills/review/scripts/watch.py\"",
             "timeout": 15
           }
         ]
@@ -28,7 +28,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "p=python3; [ -n \"$WINDIR\" ] && p=python; command -v \"$p\" >/dev/null || exit 0; exec \"$p\" \"${PLUGIN_ROOT}/skills/review/scripts/watch.py\"",
+            "command": "p=python3; [ -n \"$WINDIR\" ] && p=python; command -v \"$p\" >/dev/null || exit 0; exec \"$p\" -E \"${PLUGIN_ROOT}/skills/review/scripts/watch.py\"",
             "timeout": 15
           }
         ]
@@ -40,7 +40,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "p=python3; [ -n \"$WINDIR\" ] && p=python; command -v \"$p\" >/dev/null || exit 0; exec \"$p\" \"${PLUGIN_ROOT}/skills/review/scripts/watch.py\"",
+            "command": "p=python3; [ -n \"$WINDIR\" ] && p=python; command -v \"$p\" >/dev/null || exit 0; exec \"$p\" -E \"${PLUGIN_ROOT}/skills/review/scripts/watch.py\"",
             "timeout": 15
           }
         ]
@@ -52,7 +52,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "p=python3; [ -n \"$WINDIR\" ] && p=python; command -v \"$p\" >/dev/null || exit 0; exec \"$p\" \"${PLUGIN_ROOT}/skills/review/scripts/watch.py\"",
+            "command": "p=python3; [ -n \"$WINDIR\" ] && p=python; command -v \"$p\" >/dev/null || exit 0; exec \"$p\" -E \"${PLUGIN_ROOT}/skills/review/scripts/watch.py\"",
             "timeout": 15
           }
         ]
@@ -63,7 +63,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "p=python3; [ -n \"$WINDIR\" ] && p=python; command -v \"$p\" >/dev/null || exit 0; exec \"$p\" \"${PLUGIN_ROOT}/skills/review/scripts/watch.py\"",
+            "command": "p=python3; [ -n \"$WINDIR\" ] && p=python; command -v \"$p\" >/dev/null || exit 0; exec \"$p\" -E \"${PLUGIN_ROOT}/skills/review/scripts/watch.py\"",
             "timeout": 60
           }
         ]
@@ -74,7 +74,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "p=python3; [ -n \"$WINDIR\" ] && p=python; command -v \"$p\" >/dev/null || exit 0; exec \"$p\" \"${PLUGIN_ROOT}/skills/review/scripts/watch.py\"",
+            "command": "p=python3; [ -n \"$WINDIR\" ] && p=python; command -v \"$p\" >/dev/null || exit 0; exec \"$p\" -E \"${PLUGIN_ROOT}/skills/review/scripts/watch.py\"",
             "timeout": 15
           }
         ]

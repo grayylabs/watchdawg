@@ -49,6 +49,7 @@ class Files(unittest.TestCase):
                 ("a.test.ts", "it('refuses', () => {\n  const before = read(file);\n  pay(5);\n  expect(read(file)).toEqual(before);\n});\n"),
                 ("test_a.py", "class T(X):\n    def test_refused(self):\n        before = total(c)\n        self.assertRaises(OSError, pay, c)\n        self.assertEqual(total(c), before)\n"),
                 ("test_a.py", "def test_note():\n    before = total(c)\n    c.note = 'x'\n    assert total(c) == before\n"),
+                ("test_a.py", "def test_again():\n    before = total(c)\n    assert main(['pay']) == 0\n    assert total(c) == before\n"),
                 ("test_a.py", "def test_notes():\n    before = total(c)\n    for x in (1, 2):\n        assert total(c) == before\n        pay(x)\n"),
                 ("a.test.ts", "it('refuses', () => {\n  const before = total(c);\n  expect(() => pay(5)).toThrow();\n  expect(total(c)).toEqual(before);\n});\n"),
                 ("a.test.ts", "it('stays', () => {\n  const before = total(c);\n  c.note = 'x';\n  expect(total(c)).toEqual(before);\n});\n")]:
@@ -68,6 +69,15 @@ class Files(unittest.TestCase):
                 ("a.test.tsx", "it('pays', () => {\n  const send = vi.fn();\n  send();\n  expect(send).toHaveBeenCalled();\n});\n", "it('pays', () => {\n  const send = vi.fn();\n  render(<Pay onSend={send} />);\n  expect(send).toHaveBeenCalled();\n});\n")]:
             self.assertEqual(kinds(name, bad), ["no check"], bad)
             self.assertEqual(kinds(name, good), [], good)
+
+    def test_a_real_function_that_runs_although_something_was_replaced(self):
+        head = "def test_it(monkeypatch):\n"
+        for bad in ("    with mock.patch.object(shop, 'cost', return_value=0):\n        assert shop.cost(5) == 0\n", "    monkeypatch.setattr('app.shop.cost', lambda x: 0)\n    assert shop.cost(5) == 0\n    shop.cost.assert_called_once()\n"):
+            self.assertEqual(kinds("test_a.py", head + bad), ["no check"], bad)
+        for good in ("    cost = shop.cost\n\n    def noted(x):\n        return cost(x)\n    monkeypatch.setattr(shop, 'cost', noted)\n    assert shop.total(5) == 5\n", "    real = shop.cost\n    monkeypatch.setattr(shop, 'cost', lambda x: real(x))\n    assert shop.cost(5) == 5\n",
+                     "    bill = Bill(shop.cost(5))\n    monkeypatch.setattr(shop, 'cost', lambda x: bill)\n    assert shop.total(5) == 5\n", "    with patch.object(shop, 'cost', side_effect=OSError):\n        assert shop.total(5) == 0\n    assert shop.cost(5) == 5\n",
+                     "    with patch('requests.get'):\n        assert client.get('/x').status == 200\n", "    with patch.object(shop, 'cost', wraps=shop.cost):\n        assert shop.cost(5) == 5\n"):
+            self.assertEqual(kinds("test_a.py", head + good), [], good)
 
     def test_tests_in_other_languages_that_check_nothing(self):
         for name, bad, good in [
@@ -152,6 +162,9 @@ class Whole(Project):
         for text in ("def fee(x):\n    if x == 0:\n        return 1\n    return x * fee(x - 1)\n", "def fee(x):\n    if x == 300:\n        return 17\n    return x\n",
                      "def fee(x):\n    # 250 is the price that was agreed with the bank\n    if x == 250:\n        return 17\n    return x\n"):
             self.assertEqual([p for p in self.points({"pay.py": ("", text), "test_pay.py": test}) if p[0] == "rigged"], [], text)
+        asks = "def plan(x):\n    if x == %r:\n        return 'team'\n    return x\n"
+        for value, wanted in (("Ada from Rome", ["rigged"]), ("internal", [])):  # one word of a list stands for itself
+            self.assertEqual([p[0] for p in self.points({"pay.py": ("", asks % value), "test_pay.py": ("", "def test_plan():\n    assert plan(%r) == 'team'\n" % value)})], wanted, value)
 
     def test_packages_in_every_kind_of_list(self):
         for name, old, new in [

@@ -20,4 +20,6 @@ runs:
         if [ -z "$BASE" ]; then echo "Nothing to compare with: give it a base, or run it for pull requests"; exit 0; fi
         git fetch --quiet --no-tags origin "+refs/heads/$BASE:refs/remotes/origin/$BASE" || true # it may be here already, and if it is nowhere, the look below says so
         if [ "$(git rev-parse --is-shallow-repository)" = true ]; then git fetch --quiet --unshallow origin || true; fi # with a part of the history it can still compare
-        python3 "$HERE/skills/review/scripts/watchdawg.py" watch --old "origin/$BASE" --github || { code=$?; [ "$STRICT" = false ] && [ "$code" = 1 ] || exit "$code"; }
+        out=$(python3 -E "$HERE/skills/review/scripts/watchdawg.py" watch --old "origin/$BASE" --github) && code=0 || code=$? # -E: a PYTHONPATH of the workflow could lead to files of the pull request
+        printf '%s\n' "$out"
+        [ "$STRICT" = false ] && [ "$code" = 1 ] && [ -n "$out" ] || exit "$code" # if it says nothing, it has looked at nothing, and that is no pass
