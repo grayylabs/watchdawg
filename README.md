@@ -212,7 +212,11 @@ blocked. The program uses no AI, runs none of your code, and leaves nothing in y
 In Claude Code [a row above the prompt](docs/WATCH.md#the-row-above-the-prompt) says how far you can trust what was written
 so far, with a button for the next step. So you don't have to remember the commands below:
 
-> ⌐■-■ **Watchdawg**  +53 −2  ✓ no points  ✓ checks passed  ○ money: 0/55 reviewed  ○ not compared  **[ Review ]**  More ▲
+<p align="center">
+  <img src="assets/row.svg" width="880" alt="Watchdawg's row above the prompt in Claude Code, with its details open. Points: nothing that has to be put right. Checks: python3 -m unittest passed after the last change. Review: 0 of 80 changed lines read by a reviewer, unread lines touch money, with the button Review. Behaviour: cleaned up, but not compared with how it worked before, with the buttons Prove and Leave as is.">
+</p>
+
+That's what it says after an agent joined two totals in a small shop and added refunds. Until you press **More ▲** it's a single line.
 
 You can add rules of your own in `.watchdawg/RULES.md`, and each new line is held against them:
 

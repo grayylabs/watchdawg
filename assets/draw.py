@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Draws the pictures of the README, each for light and dark pages. Python only. Run: python3 assets/draw.py"""
 
+import re
 from pathlib import Path
 from xml.sax.saxutils import escape
 
@@ -118,11 +119,63 @@ def session():
     return picture(880, 470, "Watchdawg compares three ways to clean up two functions. Two are different, and one is the same.", parts)
 
 
+# What the row really says after a session in a small bike shop: two totals joined, and refunds added. Each: sign, title, text, buttons from the left, lines below.
+ABOUT = "Since 23:38: +66 −14 in 5 files. It touches money"
+ROW = [
+    ("✓", "Points", "Nothing that has to be put right. 1 smaller one for you to judge", [], ["shop/refunds.py:28 nothing uses `tell_customer`"]),
+    ("✓", "Checks", "`python3 -m unittest` passed after the last change", [], []),
+    ("○", "Review", "0 of 80 changed lines read by a reviewer. Unread lines touch money", [("Review", "main")], []),
+    ("○", "Behaviour", "Cleaned up, but not compared with how it worked before", [("Prove", "other"), ("Leave as is", "plain")], []),
+]
+CAUGHT = "2 things pointed out to the agent, 1 put right"
+
+
+def row():
+    """The row above the prompt as the apps show it, with its details open. hooks/row/register.tsx draws the real one."""
+    ink, soft, left, right, parts = "#f2f2f2", "#a3a3a3", 34, 846, []
+    wide = {"Review": 74, "Prove": 68, "Leave as is": 84, "on": 42, "Improve": 82, "Copy": 48, "Start fresh": 88, "Hide": 42}
+
+    def button(x, y, label, kind):
+        fill, color = {"main": ("#f2f2f2", "#1f1f1f"), "other": ("#4a4a4a", ink), "plain": ("none", soft)}[kind]
+        return f'<rect x="{x}" y="{y - 20}" width="{wide[label]}" height="30" rx="8" fill="{fill}"/>' + text(x + wide[label] / 2, y, label, 14.5, color, anchor="middle")
+
+    def to_the_right(y, buttons):
+        x = right
+        for label, kind in reversed(buttons):
+            x -= wide[label]
+            parts.append(button(x, y, label, kind))
+            x -= 10
+
+    logo = re.search("const LOGO = '<svg(.*)'", (HERE.parent / "hooks/row/register.tsx").read_text("utf-8"))[1]
+    parts.append(f'<svg x="{left}" y="24" width="26" height="26"{logo}')
+    parts += [text(left + 36, 43, "Watchdawg", 15.5, ink, 650), text(left + 134, 43, ABOUT, 15.5, ink), text(right, 43, "Less ▼", 14.5, soft, anchor="end")]
+    y = 78
+    for sign, title, words, buttons, lines in ROW:
+        y += 8 if buttons else 0
+        parts.append(f'<path d="M{left + 1} {y - 5} l4 4.5 l7.5 -10" fill="none" stroke="#6fbf73" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>' if sign == "✓" else f'<circle cx="{left + 7}" cy="{y - 5}" r="5.2" fill="none" stroke="#dca23c" stroke-width="2"/>')
+        parts += [text(left + 24, y, title, 15, ink, 650), text(left + 114, y, words, 15, ink)]
+        parts += [text(left + 114, y + 25 * n, x, 14.5, soft) for n, x in enumerate(lines, 1)]
+        to_the_right(y, buttons)
+        y += 27 + 25 * len(lines) + 5 * bool(buttons)
+    y += 8
+    parts.append(text(left, y, CAUGHT, 14.5, soft))
+    y += 38
+    parts += [text(left, y, "Look closely", 14.5, soft), text(left + 112, y, "off", 14.5, soft), button(left + 148, y, "on", "main"), text(left + 206, y, "strict", 14.5, soft)]
+    to_the_right(y, [("Improve", "other"), ("Copy", "plain"), ("Start fresh", "plain"), ("Hide", "plain")])
+    end = y + 26
+    prompt = [f'<rect x="12" y="{end + 10}" width="856" height="54" rx="14" fill="#333333" stroke="#474747"/>',
+              f'<path d="M{left + 2} {end + 37} h14 m-7 -7 v14 M{left + 36} {end + 27} v20" fill="none" stroke="{ink}" stroke-width="1.6" stroke-linecap="round"/>',
+              f'<rect x="822" y="{end + 20}" width="34" height="34" rx="9" fill="#c4694a"/><path d="M839 {end + 45} v-15 m-6.5 6.5 l6.5 -6.5 l6.5 6.5" fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>']
+    back = [f'<rect width="880" height="{end + 76}" rx="14" fill="#1c1c1c"/>', f'<rect x="12" y="12" width="856" height="{end - 12}" rx="14" fill="#292929"/>']
+    return picture(880, end + 76, "Watchdawg's row above the prompt in Claude Code, with its details open.", back + parts + prompt)
+
+
 PICTURES = {"how": how, "results": results}
 
 
 def main():
     (HERE / "session.svg").write_text(session(), "utf-8")
+    (HERE / "row.svg").write_text(row(), "utf-8")
     for name, look in LOOKS.items():
         for picture_name, draw in PICTURES.items():
             (HERE / f"{picture_name}-{name}.svg").write_text(draw(look), "utf-8")
