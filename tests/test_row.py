@@ -27,7 +27,9 @@ class Row(Session):
 
     def one(self, **more):
         """The project that the row is about."""
-        return (self.row(**more)["projects"] or [None])[0]
+        row = self.row(**more)
+        self.assertNotIn("Git ", row.get("text", ""))  # it took too long, or can't read the project. Then nothing below could be right
+        return (row["projects"] or [None])[0]
 
     @staticmethod
     def changed(project):
