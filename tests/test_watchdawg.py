@@ -73,7 +73,7 @@ class Project(unittest.TestCase):
         self.commit("Project")
 
     def git(self, *args, cwd=None):
-        done = subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", *args],
+        done = subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", "-c", "maintenance.auto=false", *args],  # else git goes on in the background after a commit
                               cwd=cwd or self.root, capture_output=True, env=dict(os.environ, **ALONE))
         self.assertEqual(done.returncode, 0, done.stderr.decode("utf-8", "replace"))
         return done.stdout.decode("utf-8", "replace")
@@ -125,8 +125,7 @@ class Project(unittest.TestCase):
 
     def fingerprint(self):
         """Everything of the repository that the script promises not to touch."""
-        files = [p for p in sorted(self.root.rglob("*")) if p.is_file() and ".watchdawg/run" not in p.as_posix()]
-        return hashlib.sha256(b"".join(str(p).encode() + p.read_bytes() for p in files)).hexdigest()
+        return {str(p): hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(self.root.rglob("*")) if p.is_file() and ".watchdawg/run" not in p.as_posix()}
 
 
 class Scope(Project):
