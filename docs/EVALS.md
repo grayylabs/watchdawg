@@ -67,6 +67,7 @@ every remark against the code.
 |---|---|---|---|
 | Confirmed problems found, of 98 | 33 | 37 | **38** |
 | Other real problems found | 75 | 80 | **96** |
+| Real problems together | 108 | 117 | **134** |
 
 The reviews by Claude Code alone were judged in an earlier round than the other two.
 

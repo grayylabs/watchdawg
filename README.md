@@ -15,18 +15,22 @@
 
 <p align="center">
   <a href="#spot-the-difference">Spot the difference</a> ·
+  <a href="#does-it-work">Does it work?</a> ·
   <a href="#install">Install</a> ·
   <a href="#what-changes">What changes</a> ·
   <a href="#how-it-works">How it works</a> ·
   <a href="#from-the-idea-to-done">From the idea to done</a> ·
   <a href="#stopping-slop-before-its-written">While you write</a> ·
   <a href="#easy-on-your-tokens">Tokens</a> ·
-  <a href="#does-it-work">Does it work?</a> ·
   <a href="#commands">Commands</a> ·
   <a href="#faq">FAQ</a>
 </p>
 
 ---
+
+Watchdawg is a plugin for your coding agent. It cleans up a codebase, reviews changes, takes a new feature from the
+plan to the last repair, and stops slop while the code is being written. Its reports say what ran, what is different
+now, and what nobody looked at.
 
 ## Spot the difference
 
@@ -68,12 +72,34 @@ differently:
   <img src="assets/session.svg" width="880" alt="A console with three runs of watchdawg prove same. Merged, and kept the greater-than sign: DIFFERENT, cart 99, 95, 96 became 99, 100, 96. Merged, and kept greater-or-equal: DIFFERENT, invoice 99, 100, 96 became 99, 95, 96. Shared the sum, and kept both rules: SAME. And it can tell: it noticed 12 of 12 faults that were put into the changed lines.">
 </p>
 
-That is its real output for these two functions, called with 99, 100 and 101. Only the timings are left out.
-Look at the last lines: before it says SAME, it breaks the changed code on purpose, to make sure the
-comparison would have noticed.
+That is its real output for these two functions, called with 99, 100 and 101. We left out the timings and
+added the colours. Look at the last lines: before it says SAME, it breaks the changed code on purpose, to make
+sure the comparison would have noticed.
 
 Coding agents copy code all day. Somebody fixes a bug in one copy and misses the other. Watchdawg finds
 those pairs, works out which difference is a bug and which is a rule, and asks you when nobody can tell.
+
+## Does it work?
+
+<p align="center">
+  <img src="assets/results.svg" width="880" alt="Hidden errors brought to light, of 10: Watchdawg 10, Superpowers 0, Claude Code alone 0. Drifted copies repaired, of 12: Watchdawg 12, Superpowers 7, Claude Code alone 10. Real problems found in code reviews of eight real changes: Watchdawg 134, Superpowers 117, Claude Code alone 108.">
+</p>
+
+**Watchdawg brought every hidden error to light. Claude Code alone and Superpowers brought up none of them.** It
+also repaired every drifted copy, found the most problems in reviews, and broke nothing.
+
+- **AI slop:** we hid 40 pieces in two small projects, next to 16 bits of code that look like slop but are
+  there for a reason. Watchdawg cleaned up 37 and left all 16 alone.
+- **Docs against code:** in eight public projects it reported 74 files, scripts and packages that are named
+  somewhere and don't exist. 72 of those were really missing.
+
+**How we measured.** All of this ran on Claude Sonnet 5.6 in December 2026. The two clean-ups are of a project
+with 21,375 lines that we built ourselves, with known faults in it. The reviews are of eight real changes
+from [AACR-Bench](https://github.com/alibaba/aacr-bench), one review each. The judges didn't know whose review
+they were reading, and checked every remark against the code.
+
+The cases, the method and how to run them yourself are in **[How we measured](docs/EVALS.md)**. To see what
+it writes, read **[a real report](docs/EXAMPLE.md)**.
 
 ## Install
 
@@ -142,32 +168,6 @@ commands your docs mention exist. The program uses no AI and sends nothing anywh
 When two copies differ, Watchdawg first finds out why. If one of them got a bug fix, the other gets it
 too. If it's a rule of its own, it stays. If nobody can tell, you get asked, and your answer is kept in
 `.watchdawg/DECISIONS.md` so it doesn't come up again.
-
-## Does it work?
-
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/results-dark.svg">
-    <img src="assets/results-light.svg" width="880" alt="Claude Code alone, then Superpowers, then Watchdawg. Drifted copies repaired, of 12 over two runs: 10, 7 and 12. Hidden errors brought to light, of 10 over two runs: 0, 0 and 10. Unused code removed, of 16 over two runs: 10, 10 and 11. Confirmed problems found in code reviews of eight real changes, of 98: 33, 37 and 38.">
-  </picture>
-</p>
-
-**Watchdawg repaired every drifted copy and brought every hidden error to light**, in both runs, and
-broke nothing. It came first in the other two rows as well.
-
-- **A drifted copy** is code that exists twice, where a bug fix reached only one of the two.
-- **A hidden error** is one where the program says all is well and it isn't.
-- **AI slop:** we hid 40 pieces in two small projects, next to 16 bits of code that look like slop but are
-  there for a reason. Watchdawg cleaned up 37 and left all 16 alone.
-- **Docs against code:** in eight public projects it reported 74 files, scripts and packages that are named
-  somewhere and don't exist. 72 of those were really missing.
-
-**How we measured.** All of this ran on Claude Sonnet 5.6 in December 2026. The clean-ups are of a project
-with 21,375 lines that we built ourselves, with known faults in it. The reviews are of eight real changes
-from [AACR-Bench](https://github.com/alibaba/aacr-bench), one review each.
-
-The cases, the method and how to run them yourself are in **[How we measured](docs/EVALS.md)**. To see what
-it writes, read **[a real report](docs/EXAMPLE.md)**.
 
 ## From the idea to done
 

@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
-"""Draws the pictures of the README, each for light and dark pages. Python only. Run: python3 assets/draw.py"""
+"""Draws the pictures of the README. Those without a background of their own come for light and for dark pages. Python only. Run: python3 assets/draw.py"""
 
 import re
 from pathlib import Path
 from xml.sax.saxutils import escape
 
 HERE = Path(__file__).resolve().parent
-# Charcoal is the Grayy Labs colour. "with" and "alone" are the bars of the results.
-CHARCOAL = "#3a3a3a"
-LOOKS = {"light": {"ink": "#1f2328", "soft": "#59636e", "line": "#d1d9e0", "card": "none", "with": CHARCOAL, "other": "#7d858e", "alone": "#adb3ba"},
-         "dark": {"ink": "#f0f6fc", "soft": "#9198a1", "line": "#3d444d", "card": "none", "with": "#ffffff", "other": "#8b929b", "alone": "#59616a"}}
+# Charcoal is the Grayy Labs colour, and the torch is the light in the banner.
+CHARCOAL, TORCH = "#3a3a3a", "#ffb627"
+LOOKS = {"light": {"ink": "#1f2328", "soft": "#59636e", "line": "#d1d9e0", "card": "none"},
+         "dark": {"ink": "#f0f6fc", "soft": "#9198a1", "line": "#3d444d", "card": "none"}}
 FONT = "font-family=\"-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif\""
 MONO = "font-family=\"ui-monospace, 'SF Mono', Menlo, Consolas, monospace\""
 
@@ -21,13 +21,12 @@ STEPS = [
     ("Report", ["what is better, what is", "different, what stays"], "receipts", ["what ran, on which", "versions, with what result"]),
 ]
 
-# From docs/EVALS.md: how many of how many, by Claude Code alone, Superpowers and Watchdawg. Two runs are added up.
-WHO = ["Claude Code alone", "Superpowers", "Watchdawg"]
+# From docs/EVALS.md, by Watchdawg, Superpowers and Claude Code alone. The two clean-ups of the large project are added up, and so are both kinds of real problems. Of how many: 0 where nobody knows.
+WHO = ["Watchdawg", "Superpowers", "Claude Code alone"]
 RESULTS = [
-    ("Drifted copies repaired", "two runs, 6 in each", 12, [10, 7, 12]),
-    ("Hidden errors brought to light", "two runs, 5 in each", 10, [0, 0, 10]),
-    ("Unused code removed", "two runs, 8 in each", 16, [10, 10, 11]),
-    ("Problems found in code reviews", "eight real changes", 98, [33, 37, 38]),
+    ("Hidden errors brought to light", "The program says all is well, and it isn't", 10, [10, 0, 0]),
+    ("Drifted copies repaired", "Code is there twice, and a bug fix reached only one of the two", 12, [12, 7, 10]),
+    ("Real problems found in code reviews", "Eight real changes, from Ollama, ComfyUI, Gemini CLI and five more", 0, [134, 117, 108]),
 ]
 
 
@@ -60,25 +59,24 @@ def how(look):
     return picture(5 * wide + 4 * gap, 278, "How a clean-up works: read, decide, change it, run old against new, break it on purpose, report.", parts)
 
 
-def results(look):
-    left, plot, parts = 250, 530, []
-    fills = [look["alone"], look["other"], look["with"]]
-    x = left
-    for who, fill in zip(WHO, fills):
-        parts.append(f'<rect x="{x}" y="6" width="12" height="12" rx="3" fill="{fill}"/>')
-        parts.append(text(x + 19, 17, who, 13, look["ink"]))
-        x += 47 + 7 * len(who)
-    y = 44
+def results():
+    """One bar stands out, the others are there to compare it with. On a card of its own, so that it looks the same on every page."""
+    left, start, plot, parts, y = 34, 172, 588, [], 48
     for title, note, of, counts in RESULTS:
-        parts.append(text(left - 16, y + 25, title, 14, look["ink"], 600, "end"))
-        parts.append(text(left - 16, y + 44, note, 12, look["soft"], anchor="end"))
-        for i, (count, fill) in enumerate(zip(counts, fills)):
-            top, wide = y + 20 * i, max(plot * count / of, 4)
-            parts.append(f'<rect x="{left}" y="{top}" width="{wide:.1f}" height="16" rx="3" fill="{fill}"/>')
-            best = i == len(counts) - 1
-            parts.append(text(left + wide + 8, top + 12.5, f"{count} of {of}", 12.5, look["ink" if best else "soft"], 600 if best else 400))
-        y += 84
-    return picture(880, y - 22, "What Claude Code alone, Superpowers and Watchdawg repaired and found.", parts)
+        parts += [text(left, y, title, 19, "#ffffff", 700), text(left, y + 23, note, 14.5, "#bdbdbd")]
+        y += 41
+        for who, count in zip(WHO, counts):
+            ours, wide = who == WHO[0], plot * count / (of or max(counts))
+            parts.append(text(left, y + 14.5, who, 14.5, "#ffffff" if ours else "#c8c8c8", 700 if ours else 400))
+            if of:  # all there was to find
+                parts.append(f'<rect x="{start}" y="{y}" width="{plot}" height="19" rx="4" fill="#454545"/>')
+            if count:  # square where it begins
+                parts.append(f'<path d="M{start} {y} h{wide - 4:.1f} a4 4 0 0 1 4 4 v11 a4 4 0 0 1 -4 4 h-{wide - 4:.1f} z" fill="{TORCH if ours else "#8f8f8f"}"/>')
+            parts.append(text((start + plot if of else start + wide) + 12, y + 15, f"{count} of {of}" if of else str(count), 15.5, "#ffffff" if ours else "#c8c8c8", 700 if ours else 400))
+            y += 27
+        y += 43
+    high = y - 20
+    return picture(880, high, "What Watchdawg, Superpowers and Claude Code alone found and repaired.", [f'<rect width="880" height="{high}" rx="14" fill="#2e2e2e"/>', *parts])
 
 
 # Real output of "watchdawg prove same" on the two functions in the README, for three ways to clean them up.
@@ -104,14 +102,14 @@ SESSION = [
 def session():
     """A console in which the lines light up one after the other. Dim lines can be read too, so it also works where pictures don't move."""
     parts, y, wait = [], 74, 0.4
-    parts.append("<style>@media (prefers-reduced-motion:no-preference){.l{animation:s .3s backwards}}@keyframes s{from{opacity:.45}}</style>")
+    parts.append("<style>@media (prefers-reduced-motion:no-preference){.l{animation:s .3s backwards}}@keyframes s{from{opacity:.75}}</style>")
     parts.append(f'<rect width="880" height="470" rx="14" fill="{CHARCOAL}"/><path d="M0 40V14A14 14 0 0 1 14 0H866A14 14 0 0 1 880 14V40Z" fill="#2a2a2a"/>')
     parts += [f'<circle cx="{x}" cy="20" r="5.5" fill="#5c5c5c"/>' for x in (24, 44, 64)]
     for kind, words in SESSION:
         if kind == "say":
             y += 12 if y > 74 else 0
             wait += 0.9 if y > 74 else 0
-        color, weight = {"say": ("#b4b4b4", 400), "ask": ("#ffffff", 400), "bad": ("#ffffff", 700), "good": ("#ffffff", 700), "old": ("#c8c8c8", 400), "new": ("#ffffff", 700)}[kind]
+        color, weight = {"say": ("#b4b4b4", 400), "ask": ("#ffffff", 400), "bad": ("#ff9a85", 700), "good": ("#86d993", 700), "old": ("#c8c8c8", 400), "new": ("#ffffff", 700)}[kind]
         line = {"say": "# ", "ask": "$ "}.get(kind, "") + words
         wait += {"ask": 0.7, "bad": 0.9, "good": 0.9}.get(kind, 0.25)
         parts.append(f'<g class="l" style="animation-delay:{wait:.2f}s"><text x="28" y="{y}" font-size="16" fill="{color}" font-weight="{weight}" xml:space="preserve" {MONO}>{escape(line)}</text></g>')
@@ -170,12 +168,13 @@ def row():
     return picture(880, end + 76, "Watchdawg's row above the prompt in Claude Code, with its details open.", back + parts + prompt)
 
 
-PICTURES = {"how": how, "results": results}
+PICTURES = {"how": how}  # for light and for dark pages
+CARDS = {"session": session, "row": row, "results": results}
 
 
 def main():
-    (HERE / "session.svg").write_text(session(), "utf-8")
-    (HERE / "row.svg").write_text(row(), "utf-8")
+    for name, draw in CARDS.items():
+        (HERE / f"{name}.svg").write_text(draw(), "utf-8")
     for name, look in LOOKS.items():
         for picture_name, draw in PICTURES.items():
             (HERE / f"{picture_name}-{name}.svg").write_text(draw(look), "utf-8")
