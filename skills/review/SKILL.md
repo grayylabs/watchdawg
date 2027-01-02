@@ -47,6 +47,8 @@ What was decided earlier isn't raised again, unless its date has passed or this 
 
 Give it the line that the script prints and nothing else, no suspicion of your own. Its answer begins with the codes: `watchdawg cover reader-1:<the codes>` shows whether any line of the change was left out. If one was, let the helper go on.
 
+While it reads, don't read the change yourself. Its list tells you where to look, and everything you open is paid for again with each step that follows.
+
 If you can't start helpers, do the task yourself: read it to its last line, open what you need around it, and write the whole list into `.watchdawg/run/found.md` before you judge any of it. Say under "Not covered" that one and the same reader found and checked.
 
 What the user says wins, and each of these costs extra:
@@ -58,7 +60,7 @@ What the user says wins, and each of these costs extra:
 
 ## 3. Sort
 
-Go through the list from the first point to the last. Follow each case once more in the code, step by step, and give it one of these answers. What you notice yourself on the way goes on the list too.
+Open the places that the list names, all of them in one or two steps, with the code around them that their cases need. Then go through the list from the first point to the last. Follow each case once more in the code, step by step, and give it one of these answers. What you notice yourself on the way goes on the list too.
 
 - **Stands:** shown by running it, or by following every step in the code. `watchdawg prove` runs the old version against the new one, and can tell whether the tests would notice a fault (skill `prove`). A small script in a temporary folder of your own says more than any opinion. Run what the claim needs, not the whole test suite.
 - **Falls:** you can name what prevents it: a check further up, the only caller, a rule in the database, an earlier decision. That it is small, rare or hard to repair prevents nothing. It goes under "Dropped", with what prevents it.
@@ -118,6 +120,8 @@ After the first review of a project, offer to write `.watchdawg/PROJECT.md`, 30 
 
 Blockers and should-fix findings, and the minor ones along with them if they want everything. One cause at a time: show that it fails, look for the same fault in every other place, make the smallest change that removes the cause, and show with the same script or test that it works now. Then write `fixed` in place of `open`. What is fixed only in part stays `open`. No tidying, and no new package or change to stored data without asking.
 
-Then `watchdawg scope --again` and `watchdawg brief attack` (with `--may-run` if this code may be run), and give that task to one helper who wrote none of the repairs. If you can go on with the one who read before, do: they know the code already. Before that the report has to be up to date: from it they are told what was repaired and what is known. What they find goes into the same report, with the new version and code in its second line, and the counts below it get `, <n> still open`. What a repair broke is always repaired.
+Repair everything first, in as few steps as you can. Then `watchdawg scope --again` and `watchdawg brief attack` (with `--may-run` if this code may be run), and give that task to one new helper who wrote none of the repairs and hasn't seen the change. Before that the report has to be up to date: from it they are told what was repaired and what is known. What they find goes into the same report, with the new version and code in its second line, and the counts below it get `, <n> still open`.
+
+**The repairs are attacked once.** Note what was read (`watchdawg cover attack:<the codes>`) before you change anything more. Of what that brings, repair what a repair broke and what is a blocker or should be fixed, and show by running it that it works now. What is minor or rare goes into the report as `open`. Don't send the helper a second round, and start no other one. The gate then says that nobody else has read these last lines. That's true: write it under "Not covered" and leave it at that.
 
 If the user wants it repaired until it's clean, go on round after round: `watchdawg next` names each step, and says `DONE` when nothing that weighs is open. It says `STOP` after four rounds of repairs, or when they bring as many faults as they solve. Then, and after a single round that was all they asked for, change nothing more: what is open stays open, and the user decides.

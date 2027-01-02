@@ -4,6 +4,7 @@ import json
 import ntpath
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -874,6 +875,32 @@ class Commands(Session):
         for command in ("rm -rf node_modules", "rm -rf *", "cd build && rm -rf ./*", "rm -rf .git-old", "rm -rf build/.* .*cache", "rm -rf build/*/.git", "rm -rf build/*/.*", "git clone -q x new && rm -rf new/.git", "git push --force --tags", "rm -rf ~/project/dist", "rm notes.txt", "git push origin main", "git push --force-with-lease origin main", "git push --force origin my-branch",
                         "cat > a.md <<\\EOF\ngit push --force origin main\nEOF", "cat <<A <<B\n1\nA\ngit push --force origin main\nB\nls", "echo hi # git push --force origin main", "cat <<x\n" * 9000):
             self.assertEqual(self.before(command), "", command)
+
+    def test_a_copy_that_the_command_has_just_made(self):
+        self.ask("review it")
+        for command in ('T=$(mktemp -d) && cp -R . "$T/" && rm -rf "$T/.git" "$T/.watchdawg"', "T=`mktemp -d`; rm -rf ${T}/.git", 'T="$(mktemp -d -t try)"\nrm -rf "$T/a/.git"'):
+            self.assertEqual(self.before(command), "", command)
+        for command in ('rm -rf "$T/.git"', 'T=$(mktemp -d); T=$HOME/shop; rm -rf "$T/.git"', 'T=$(mktemp -d)/../shop; rm -rf "$T/.git"', 'T=$(mktemp -d); rm -rf "$T/../shop/.git"', 'T=$(mktemp -d); for T in ~/*; do rm -rf "$T/.git"; done',
+                        'T=$(mktemp -d); rm -rf "$TOP/.git"', 'T=$(mktemp -d); rm -rf "$T/.git" .git'):
+            self.assertTrue(self.before(command), command)
+
+    def test_a_copy_in_the_temporary_folder(self):
+        copy = self.temp / "tmp.x"
+        (copy / ".git").mkdir(parents=True)
+        self.ask("review it")
+        self.assertEqual(self.before(f"rm -rf {copy}/.git"), "")
+        self.assertTrue(self.before(f"rm -rf '{copy}/../../{self.root.name}/.git'"))
+        self.start = str(copy)  # now it is what the session works on
+        self.assertTrue(self.before(f"rm -rf {copy}/.git"))
+
+    def test_what_is_tried_out_in_a_copy_is_nobodys_work(self):
+        copy = self.temp / "tmp.x"
+        shutil.copytree(self.root, copy)
+        self.ask("review it")
+        for place, held in ((copy, False), (self.root, True)):
+            self.run_(f"cd {place} && ls", act=lambda: None)
+            self.run_(f"cat > {place}/pay.py", act=lambda place=place: (place / "pay.py").write_text(BAD, "utf-8"))
+            self.assertEqual(self.stop().get("decision") == "block", held, place)
 
     def test_a_package_with_almost_the_right_name(self):
         self.ask("add a helper")

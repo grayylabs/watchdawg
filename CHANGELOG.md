@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.2
+
+- Readers get five more questions about the code around a change: what a stored value really means, what happens to data that was there before, what else a function does when it's called from a new place, whether merge, export and erase know a new kind of record, and who may use each new way in.
+- `review` no longer reads the whole change a second time while the reader is at it, and has its repairs attacked once, by a helper who sees them for the first time.
+- Copies in the system's temporary folder are left alone: no remarks about files that were only written to try something out, and no question before such a copy is deleted.
+- `brief attack` stops and says what to do when it wasn't noted yet what the reader read.
+
 ## 0.2.1
 
 - Long logs take up less room. `watchdawg run` shows an agent what failed, the warnings and the end of a long log, and keeps all of it in `.watchdawg/run/output.txt`.
