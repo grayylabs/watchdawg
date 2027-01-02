@@ -285,7 +285,7 @@ def task(repo, args):
     """The task for somebody who wasn't there and is to find what is wrong with the plan."""
     import secrets
     kept = noted(repo.run) or watchdawg.die("no plan was noted yet. Write it to .watchdawg/run/plan.md and run `plan` first")
-    if args.readers != 1 or args.lens or args.only or args.portion or args.about:
+    if (args.readers or 1) != 1 or args.lens or args.only or args.portion or args.about:
         watchdawg.die("`brief plan` writes one task for one reader, so it takes nothing but --may-run")
     file = repo.run / FILE
     if file.is_file() and watchdawg.visible(file.read_text("utf-8-sig", "replace")).strip() != kept["text"].strip():
@@ -421,7 +421,7 @@ def next_(repo, args):
 
 def reading(repo, data, kept, tree):
     """What is missing until all of the change was read: (word, text), or nothing."""
-    give = "then `watchdawg brief`, and give the task to a helper"
+    give = "then `watchdawg brief`, which says who reads it"
     begun = watchdawg.began(repo, branch(repo), (kept or data or {"head": ""})["head"])
     base = " " + begun[:10] if begun else ""
     late = watchdawg.LATE if begun and begun != repo.commit("HEAD") else ""

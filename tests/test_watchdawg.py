@@ -233,6 +233,19 @@ class Scope(Project):
             self.assertTrue(said.startswith("Give each helper one of these lines and nothing else."), said)
             self.assertEqual(re.findall(r"brief-([\w-]+)\.md", said), names)
 
+    def test_a_small_harmless_change_needs_no_helper(self):
+        self.write("names.py", "A = 1\n")
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "names")
+        self.write("names.py", "A = 2\nB = 3\n")
+        self.watchdawg("scope")
+        self.assertIn("do this yourself", self.watchdawg("brief", "--may-run"))
+        for more in ((), ("--may-run", "--readers", "1"), ("--may-run", "--lens", "safety")):  # a stranger's code, or somebody asked for a reader
+            self.assertIn("Give each helper", self.watchdawg("brief", *more))
+        self.write("billing.py", "price = 5\n")
+        self.watchdawg("scope", "--again")
+        self.assertIn("Give each helper", self.watchdawg("brief", "--may-run"))
+
     def test_a_reader_runs_the_code_only_if_it_may_be_run(self):
         self.change()
         self.watchdawg("scope")

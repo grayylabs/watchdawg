@@ -69,6 +69,11 @@ class Watching(Session):
             self.assertNotIn("RULES.md", text["additionalContext"])
             self.assertLess(len(text["additionalContext"].split()), 420)  # it's read in every session
 
+    def test_a_helper_that_only_reads_gets_no_rules(self):
+        for name in ("Explore", "watchdawg:reader"):
+            self.assertEqual(self.hook("SubagentStart", agent_type=name), {})
+        self.assertIn("Read first", str(self.hook("SubagentStart", agent_type="general-purpose")))
+
     def test_an_edit_is_answered_once(self):
         self.ask("let people pay")
         note = self.edit("pay.py", BAD)

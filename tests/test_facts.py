@@ -12,6 +12,9 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 SCRIPTS = HERE.parent / "skills" / "review" / "scripts"
+PYTHON = f'"{Path(sys.executable).as_posix()}"'  # Windows has no python3 everywhere, and a shell there loses backslashes
+sys.path.insert(0, str(SCRIPTS))
+import facts  # noqa: E402
 FILES = {
     "src/pay/charge.ts": "import { round } from '../money';\n\nexport function chargeCard(user, cents) {\n  if (!user.active) return null;\n  return round(cents);\n}\n",
     "src/money.ts": "export const round = (n) => Math.round(n);\n",
@@ -93,6 +96,34 @@ class Facts(unittest.TestCase):
         self.write("app/tax.py", "RATE = 7\n")
         self.assertIn("The last was `exit 3`, before the code changed again", self.tool("check", "-", given=report)[1])
         self.assertNotIn("SAID", self.tool("check", "-", given="The tests should pass once you run them.\n")[1])
+
+    def test_of_a_long_run_only_what_matters_is_shown(self):
+        self.write("many.py", "import sys\nfor n in range(400):\n    print(f'test_{n} (tests.test_a.A.test_{n}) ... ' + ('FAIL' if n == 7 and sys.argv[1:] else 'ok'))\nprint('DeprecationWarning: old')\n"
+                   "for n in range(40):\n    print('detail', n)\nprint('Ran 400 tests')\nsys.exit(len(sys.argv) - 1)\n")
+        code, out = self.tool("run", f"{PYTHON} many.py")
+        self.assertEqual(code, 0)
+        self.assertLess(len(out), 1000, out)
+        self.assertNotIn("test_9 ", out)
+        for text in ("DeprecationWarning: old", "Ran 400 tests", "lines aren't shown"):
+            self.assertIn(text, out)
+        self.assertIn("test_9 ", (self.root / ".watchdawg/run/output.txt").read_text("utf-8"))
+        self.assertEqual(self.git("status", "--short", "--", ".watchdawg"), "")
+        code, out = self.tool("run", f"{PYTHON} many.py fail")
+        self.assertEqual(code, 1)
+        for text in ("test_7 (tests.test_a.A.test_7) ... FAIL", "detail 0\n", "detail 39", "Ran 400 tests"):
+            self.assertIn(text, out)
+        self.assertNotIn("test_9 ", out)
+        self.assertEqual(self.tool("run", "echo a; echo b >&2")[1].split("watchdawg:")[0].split(), ["a", "b"])
+
+    def test_what_says_only_that_something_passed(self):
+        for line in ("test_a (x.X.test_a) ... ok", "test tests::a ... ok", "tests/a.py::test_b PASSED                 [ 12%]", "tests/a.py ......   [ 50%]", "  ✓ adds two (3 ms)", "PASS src/a.test.ts", "ok 12 - does it", "--- PASS: TestX (0.00s)", "...."):
+            self.assertTrue(facts.PASSED.search(line), line)
+        for line in ("OK", "625 passed in 3s", "FAILED tests/a.py::test_b", "not ok 3 - x", "test_a ... ERROR", "  ✕ adds", "--- FAIL: TestX", "tests/a.py ..F.. [ 50%]", "PASSWORD is wrong", "Tests: 3 passed, 3 total"):
+            self.assertFalse(facts.PASSED.search(line), line)
+        said, left = facts.short("\n".join(["x" * 50] * 300 + ["FAIL here"] + ["y" * 50] * 300), False)
+        self.assertIn("FAIL here", said)
+        self.assertLess(len(said), facts.FAILED + 1200)
+        self.assertEqual(facts.short("  10%\r  50%\r 100% done\n" * 300, True)[0].split("\n")[1], " 100% done")
 
     def test_true_sentences_that_look_wrong(self):
         self.write("long.py", "\n".join(f"value_{n} = compute({n})" for n in range(50)))

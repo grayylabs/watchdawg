@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.1
+
+- Long logs take up less room. `watchdawg run` shows an agent what failed, the warnings and the end of a long log, and keeps all of it in `.watchdawg/run/output.txt`.
+- Small and harmless changes are read without a helper, and later rounds go on with the helper who knows the code already.
+- Helpers that only read no longer get the rules for writing.
+
 ## 0.2.0
 
 - `build` takes a change the whole way: a checked plan, the least code that does it, the project's own checks, a review, and repairs round after round until nothing that matters is open. `watchdawg next` names each step, and stops when repairs bring as many faults as they solve.

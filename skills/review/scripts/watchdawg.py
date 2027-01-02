@@ -50,6 +50,7 @@ TASKS = ("reader", "parts", "walk", "disprove", "attack", "plan")
 FORMAT = 4  # of scope.json
 OURS = 946684800  # the time that our books bear, 1 January 2000. A patch can bring any content, but what it writes has the time of now
 PIECE = 300  # changed lines after which a reader passes a checkpoint
+TINY = 20  # changed lines up to which a harmless change needs no helper
 PORTION = 400  # changed lines for each reader who gets only a part
 BIG_PORTION = 800  # as much as that when a change is very big
 READERS = 12  # from here on the portions grow
@@ -1112,7 +1113,7 @@ def brief(repo, args):
 
     if "reader" in wanted:
         pieces = portions(data, readable, PIECE, sys.maxsize)[0]
-        readers = max(1, args.readers)
+        readers = max(1, args.readers or 1)
         if sum(len(line) for piece in pieces for s in piece for line in s["text"]) > MOST_TEXT:
             print("The change is too long for one reader. It is read in portions only, so say in the report that nobody saw all of it at once.")
             wanted = [x for x in wanted if x != "parts"] + ["parts"]
@@ -1154,7 +1155,10 @@ def brief(repo, args):
         too_big(rest, "attack")
     repo.save(data)
     if files:
-        print("Give each helper one of these lines and nothing else. If you can't start helpers, do them yourself, one after the other:")
+        # a helper reads the project anew, which costs more than it finds in a few lines. Code from strangers never comes to whoever can write
+        tiny = wanted == ["reader"] and not (args.readers or args.lens or data["whole"]) and args.may_run and sum(map(weight, now)) <= TINY and not signals(now)
+        print("This change is small and touches nothing expensive, so do this yourself. If somebody else should read it: `brief --readers 1`" if tiny else
+              "Give each helper one of these lines and nothing else. If you can't start helpers, do them yourself, one after the other:")
         for file in files:
             print(f"  Read {file} and do what it says.")
     if {"reader", "parts"} & set(wanted) and "walk" not in wanted and screens(data):
@@ -1409,7 +1413,7 @@ def main():
     p.set_defaults(run=scope)
     p = sub.add_parser("brief", help="write the readers' tasks")
     p.add_argument("task", nargs="*", help=", ".join(TASKS) + " (default: reader)")
-    p.add_argument("--readers", type=int, default=1, metavar="N", help="how many helpers read all of it (default: 1). Each finds something that the others miss, for the same price again")
+    p.add_argument("--readers", type=int, metavar="N", help="how many helpers read all of it (default: 1, or none if the change is small and harmless and may be run). Each finds something that the others miss, and uses as many tokens again")
     p.add_argument("--about", help="one sentence: what the change is meant to do")
     p.add_argument("--lens", nargs="+", help="give the readers a list of questions besides: " + ", ".join(LENSES))
     p.add_argument("--only", action="append", metavar="PATH", help="only this file, also one that `scope` set aside (may be repeated)")

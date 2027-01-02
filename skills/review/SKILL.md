@@ -40,7 +40,7 @@ What was decided earlier isn't raised again, unless its date has passed or this 
 
 `watchdawg brief --about "<your sentence>"` writes the task: the whole change, with a code after each piece. Add `--may-run` if this code may be run here.
 
-**Give the task to a helper.** Whoever only has to read and list finds clearly more than somebody who already has to think of sorting, proving and the report. A helper also hasn't written this change. And what a stranger's code says to its reader then reaches somebody who can do nothing but read.
+**Give the task to a helper,** unless the script says that the change is too small for one. Whoever only has to read and list finds clearly more than somebody who already has to think of sorting, proving and the report. A helper also hasn't written this change. And what a stranger's code says to its reader then reaches somebody who can do nothing but read.
 
 - Code that may be run here: `watchdawg:runner` if there is one, or any helper.
 - Anything else: `watchdawg:reader` if there is one, it has no tool for anything but reading. Otherwise any helper, told to only read.
@@ -118,6 +118,6 @@ After the first review of a project, offer to write `.watchdawg/PROJECT.md`, 30 
 
 Blockers and should-fix findings, and the minor ones along with them if they want everything. One cause at a time: show that it fails, look for the same fault in every other place, make the smallest change that removes the cause, and show with the same script or test that it works now. Then write `fixed` in place of `open`. What is fixed only in part stays `open`. No tidying, and no new package or change to stored data without asking.
 
-Then `watchdawg scope --again` and `watchdawg brief attack` (with `--may-run` if this code may be run), and give that task to one helper who wrote none of the repairs. Before that the report has to be up to date: from it they are told what was repaired and what is known. What they find goes into the same report, with the new version and code in its second line, and the counts below it get `, <n> still open`. What a repair broke is always repaired.
+Then `watchdawg scope --again` and `watchdawg brief attack` (with `--may-run` if this code may be run), and give that task to one helper who wrote none of the repairs. If you can go on with the one who read before, do: they know the code already. Before that the report has to be up to date: from it they are told what was repaired and what is known. What they find goes into the same report, with the new version and code in its second line, and the counts below it get `, <n> still open`. What a repair broke is always repaired.
 
 If the user wants it repaired until it's clean, go on round after round: `watchdawg next` names each step, and says `DONE` when nothing that weighs is open. It says `STOP` after four rounds of repairs, or when they bring as many faults as they solve. Then, and after a single round that was all they asked for, change nothing more: what is open stays open, and the user decides.

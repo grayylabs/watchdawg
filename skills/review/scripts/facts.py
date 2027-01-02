@@ -2,6 +2,7 @@
 
 Python's standard library and git, nothing else, and no model. It knows nothing about meaning: it finds what isn't there. What is there may still be misunderstood."""
 
+import contextlib
 import datetime
 import difflib
 import fnmatch
@@ -423,6 +424,65 @@ def said(text):
     return [(n, row.strip()) for n, row in enumerate(text.split("\n"), 1) if any(RAN.search(x) and not unsure.search(re.sub(r"`[^`]*`", "", x)) for x in sentences(row[:4000]))]
 
 
+PASSED = re.compile(r"""(\.\.\.\ ok                                   # unittest, cargo
+    | ::.*\ PASSED(\ +\[\ *\d+%\])? | \.py\ \.+(\ +\[\ *\d+%\])?     # pytest
+    | ^\s*([✓✔√]|PASS\b|ok\ +\d+\b|ok\s+\S+/\S+\s).*               # jest, vitest, mocha, TAP, go
+    | ^\s*(---\ PASS:|===\ (RUN|PAUSE|CONT|NAME)\b).* | ^\.+)$""", re.X)  # lines that say nothing but that something went well
+TELLS = re.compile(r"warn|deprecat|skipp|\berror|\bfail|not ok\b|[✗✕✖×]|panic|exception|traceback", re.I)
+SHORT, FAILED = 4000, 12000  # characters. What is shorter is shown as it is, and of what failed at most so much
+LAST = 15  # lines at the end of a run that passed. There every tool puts its sum
+PATIENCE = 60  # seconds without a word
+
+
+def short(text, good):
+    """What an agent has to see of a check's output, and how many lines it doesn't get. It pays for each line, and again in each step after that."""
+    if len(text) <= SHORT:
+        return text, 0
+    rows = [x.rstrip("\r").rsplit("\r", 1)[-1] for x in re.sub(r"\x1b\[[\d;]*[A-Za-z]", "", text).rstrip().split("\n")]  # colours, and bars that write over themselves
+    told = [n for n, x in enumerate(rows) if x.strip() and not PASSED.search(x)]
+    if good:
+        keep = set(told[-LAST:]) | set([n for n in told if TELLS.search(rows[n])][:10])
+    else:
+        keep, room = set(), FAILED
+        for some in ([n for n in told if TELLS.search(rows[n])][:30], told[::-1]):  # the faults first, wherever they stand, and then from the end
+            for n in some:
+                if n not in keep and room > 0:
+                    keep.add(n)
+                    room -= min(len(rows[n]), 1000) + 1
+    out, before = [], -1
+    for n in sorted(keep):
+        out += ["…"] * any(x.strip() for x in rows[before + 1:n]) + [rows[n][:1000] + "…" * (len(rows[n]) > 1000)]
+        before = n
+    return "\n".join(out) + "\n", len(rows) - len(keep)
+
+
+def shown_short(repo, call, **more):
+    """Runs it, and shows an agent what matters of its output. All of it stays in .watchdawg/run/output.txt until the next one."""
+    handle, log = tempfile.mkstemp(prefix="watchdawg-", suffix=".txt")
+    try:
+        with open(handle, "wb") as out, subprocess.Popen(call, stdout=out, stderr=subprocess.STDOUT, **more) as running:
+            try:
+                try:
+                    code = running.wait(PATIENCE)
+                except subprocess.TimeoutExpired:
+                    print(f"watchdawg: still running. What it says so far stands in {log}", flush=True)
+                    code = running.wait()
+            except BaseException:
+                running.kill()
+                raise
+        text = Path(log).read_bytes().decode("utf-8", "replace")
+    finally:
+        with contextlib.suppress(OSError):  # on Windows something that the command left running may still hold it
+            os.remove(log)
+    said, left = short(text, code == 0)
+    if left:
+        repo.run.mkdir(parents=True, exist_ok=True)
+        repo.write(".gitignore", "*\n")
+        said += f"watchdawg: {left} lines aren't shown. All of it: {repo.write('output.txt', text)}\n"
+    print(said, end="" if not said or said.endswith("\n") else "\n", flush=True)
+    return code
+
+
 def run(repo, args):
     """Runs a command here, as it is, and remembers for which version of the code it ran and how it ended."""
     before = repo.tree()
@@ -432,7 +492,8 @@ def run(repo, args):
         given = repo.shell(args.run_, folder)
         call = [given[0], "-o", "pipefail", given[1]] if given else [bash, "-o", "pipefail", "-c", args.run_] if bash else args.run_
         # Python takes what it compiled before for right as long as the time in whole seconds and the size of a file are the same. So none is left behind, or the next run may still see the old code
-        code = subprocess.run(call, shell=not given and not bash, cwd=str(repo.root / repo.sub), env=dict(os.environ, PYTHONDONTWRITEBYTECODE="1")).returncode
+        how = {"shell": not given and not bash, "cwd": str(repo.root / repo.sub), "env": dict(os.environ, PYTHONDONTWRITEBYTECODE="1")}
+        code = subprocess.run(call, **how).returncode if sys.stdout.isatty() else shown_short(repo, call, **how)
     (repo.run / repo.objects).mkdir(parents=True, exist_ok=True)  # a review that began meanwhile has taken it away, or the command cleaned up all that git ignores
     repo.write(".gitignore", "*\n")
     after = repo.tree()

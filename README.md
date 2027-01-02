@@ -20,6 +20,7 @@
   <a href="#how-it-works">How it works</a> ·
   <a href="#from-the-idea-to-done">From the idea to done</a> ·
   <a href="#stopping-slop-before-its-written">While you write</a> ·
+  <a href="#easy-on-your-tokens">Tokens</a> ·
   <a href="#does-it-work">Does it work?</a> ·
   <a href="#commands">Commands</a> ·
   <a href="#faq">FAQ</a>
@@ -182,7 +183,7 @@ What comes next isn't left to the agent's memory. `watchdawg next` works it out 
 "done" only when everything in the plan is there, each of the project's checks passed on this very code (or you hear which one was left out), and nothing that matters is open. After four rounds of
 repairs, or if they bring as many new faults as they solve, it stops and asks you.
 
-For a change in one or two files all this is too much, and the agent is told to just build it. Each round of a bigger one starts another helper.
+For a change in one or two files all this is too much, and the agent is told to just build it.
 
 ## Stopping slop before it's written
 
@@ -225,6 +226,23 @@ It can also look at your [pull requests](docs/WATCH.md#pull-requests), and there
 [Codex and Cursor](docs/WATCH.md#codex-and-cursor).
 
 What it can see, what it can't, and how to turn it off: **[Watching](docs/WATCH.md)**.
+
+## Easy on your tokens
+
+Whatever can be looked up, a program looks up, and that uses no tokens. Your agent reads only what has to be understood:
+
+- **Test logs stay short.** `watchdawg run` shows your agent what failed, the warnings and the end. The long log of
+  our own 625 tests shrinks from about 11,000 tokens to about 400. Nothing is lost: all of it lies in `.watchdawg/run/output.txt`.
+- **Helpers come only when they're worth it.** Up to 20 changed lines that touch nothing expensive, your agent reads
+  itself. Helpers that only read don't get the rules for writing.
+- **Nothing is read twice without a reason.** After a repair only the repair is read, if possible by the helper who knows the
+  code already.
+- **It knows when to stop.** After four rounds of repairs, or earlier if they don't help, it asks you.
+
+What it doesn't save on: every changed line is read, every repair is attacked, and faults are looked for by the model you chose, not by
+a smaller one.
+
+You can help too. Start a new session for each topic, because an agent goes through everything said before again with each step.
 
 ## Commands
 
