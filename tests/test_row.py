@@ -292,6 +292,100 @@ class Row(Session):
         self.later(lambda: self.edit("pay.py", GOOD + "LIMIT = 5\n"))
         self.assertEqual((self.gate("Checks")["state"], self.gate("Checks")["text"]), ("open", "`pytest` passed, but the code has changed since"))
 
+    def pay(self, more=""):
+        """A project with a test, and a change in it."""
+        self.write("test_pay.py", UNTESTED)
+        self.write("settings.json", "{}\n")
+        self.commit("Tests")
+        self.ask("let people pay")
+        self.edit("pay.py", GOOD + more)
+
+    def test_what_passes_without_the_change_settles_nothing(self):
+        self.pay()
+        self.run_("npm test", good=False)
+        self.run_("git stash -u", act=lambda: self.git("stash", "-q", "-u"))
+        self.run_("npm test")
+        self.run_("git stash pop", act=lambda: self.git("stash", "pop", "-q"))
+        self.run_("npx jest pay.test.js")
+        self.done()
+        self.assertEqual(self.gate("Checks")["brief"], "npm test failed")
+
+    def test_an_attempt_that_was_taken_back_failed_for_nothing(self):
+        self.pay()
+        self.run_("pytest")
+        self.edit("pay.py", GOOD + "X = 1\n")
+        self.run_("pytest", good=False)
+        self.edit("pay.py", GOOD)
+        self.done()
+        self.assertEqual(self.gate("Checks")["brief"], "pytest passed")
+
+    def test_a_check_after_a_command_that_changed_the_code(self):
+        self.pay()
+        self.run_("ruff check --fix . && pytest", act=lambda: self.write("pay.py", GOOD + "X = 1\n"))
+        self.done()
+        self.assertEqual(self.gate("Checks")["brief"], "pytest passed")
+        self.run_("pytest && ruff check --fix .", act=lambda: self.write("pay.py", GOOD + "X = 2\n"))
+        self.assertEqual(self.gate("Checks")["brief"], "not checked")  # the test saw the version before
+
+    def test_settings_that_changed_after_the_check(self):
+        self.pay()
+        for name, text, brief in (("settings.json", '{"a": 1}\n', "not checked"), (".gitignore", "x\n", "pytest passed"), (".github/workflows/a.yml", "a: 1\n", "pytest passed"), ("report.xml", "<a/>\n", "pytest passed"), ("pay.py", GOOD + "# a remark\n", "pytest passed")):
+            self.run_("pytest")
+            self.edit(name, text)
+            self.done()
+            self.assertEqual(self.gate("Checks")["brief"], brief, name)
+
+    def test_the_folder_of_a_check_in_a_large_project(self):
+        for name in ("a", "b"):
+            self.write(f"packages/{name}/i.ts", "export const a = 1\n")
+        self.pay()
+        self.run_("cd packages/a && npm test", good=False)
+        self.run_("cd packages/b && npm test")
+        self.done()
+        self.assertEqual((self.gate("Checks")["brief"], self.gate("Checks")["text"]), ("npm test failed", "`npm test` in `packages/a` failed, and hasn't passed since"))
+        self.assertIn("with the same words as then: `npm test` in `packages/a`.", self.gate("Checks")["prompt"])
+
+    def test_a_command_that_goes_into_a_folder(self):
+        """Afterwards Claude Code tells the folder in which a command ended, and not the one in which it began."""
+        self.write("packages/a/i.ts", "export const a = 1\n")
+        self.pay()
+        top, below = str(self.root), str(self.root / "packages/a")
+        for command, begins, ends, good, brief in (("cd packages/a && npm test", top, top, False, "npm test failed"), ("cd packages/a && npm test", top, below, True, "npm test passed"), ("cd ../.. && pytest", below, top, True, "pytest passed")):
+            self.edit("pay.py", GOOD + f"X = {brief!r}\n")
+            given = {"tool_name": "Bash", "tool_input": {"command": command}}
+            self.hook("PreToolUse", cwd=begins, **given)
+            self.hook("PostToolUse" if good else "PostToolUseFailure", cwd=ends, tool_response={}, **given)
+            self.assertEqual(self.gate("Checks")["brief"], brief, command)
+
+    def test_a_helper_that_writes_while_a_check_runs(self):
+        self.pay()
+        for act, brief in ((lambda: self.edit("other.py", "X = 1\n"), "not checked"), (lambda: None, "pytest passed")):
+            self.run_("pytest", act=act)
+            self.assertEqual(self.gate("Checks")["brief"], brief)
+
+    def test_a_line_that_tells_how_the_check_ended(self):
+        self.pay()
+        for code, brief in ((2, "npx tsc … failed"), (0, "no test ran")):
+            self.run_('npx tsc --noEmit; echo "exit $?"', f"exit {code}")
+            self.assertEqual(self.gate("Checks")["brief"], brief)
+
+    def test_a_check_of_something_that_is_not_there(self):
+        self.pay()
+        given = {"tool_name": "Bash", "tool_input": {"command": "pytest tests/test_pays.py"}}
+        self.hook("PostToolUseFailure", error="Exit code 4\nERROR: file or directory not found: tests/test_pays.py\n\n\nno tests ran in 0.00s", **given)
+        self.assertEqual(self.gate("Checks")["brief"], "not checked")
+
+    def test_many_runs_take_no_longer(self):
+        self.pay()
+        for n in range(30):
+            self.run_("pytest", act=lambda n=n: [self.write(f"p{i}.py", f"X = {n}\n") for i in range(6)])
+        self.edit("pay.py", GOOD + "X = 30\n")
+        self.done()
+        log = Path(self.tmp.name) / "git.log"
+        with mock.patch.dict(os.environ, GIT_TRACE2_EVENT=str(log)):
+            self.assertEqual(self.gate("Checks")["text"], "`pytest` passed, but the code has changed since")
+        self.assertLess(log.read_text("utf-8").count('"event":"start"'), 80)
+
     def test_how_a_check_in_the_background_ends_nobody_knows(self):
         self.write("test_pay.py", UNTESTED)
         self.commit("Tests")
@@ -826,6 +920,19 @@ class Row(Session):
         self.row(do="fresh", root=there["shop"]["root"])
         self.assertEqual(self.points(), {"": "good"})
 
+    def test_what_was_put_right_in_a_project_that_is_as_before(self):
+        other = self.shop()
+        (other / "pay.py").write_bytes(b"X = 1\n")
+        self.git("add", "-A", cwd=other)
+        self.git("commit", "-qm", "y", cwd=other)
+        self.ask("let people pay")
+        self.edit_at(other / "pay.py", BAD)
+        self.edit("x.py", "X = 2\n")
+        self.done()
+        named = self.row()["caught"].split(",")[0]
+        self.later(lambda: self.edit_at(other / "pay.py", "X = 1\n"))
+        self.assertEqual(self.row()["caught"], f"{named}, {named.split()[0]} put right")
+
     def test_the_same_line_elsewhere_is_another_point(self):
         self.ask("let people pay")
         self.edit("pay.py", BAD)
@@ -849,6 +956,20 @@ class Row(Session):
         self.done()
         self.assertEqual((self.gate("Points")["state"], self.gate("Review")["state"]), ("idle", "open"))
         self.assertIn("3 more files weren't looked at", self.gate("Points")["text"])
+        self.assertIn("3 more files were read by nobody", self.gate("Review")["text"])
+        self.review()
+        self.assertEqual((self.gate("Review")["state"], self.gate("Review")["text"]), ("good", "All changed lines in 153 files were read"))
+        self.edit("zpay.py", BAD + "X = 1\n")
+        self.assertEqual((self.gate("Review")["state"], self.gate("Review")["brief"]), ("idle", "1 file not reviewed"))
+
+    def test_a_file_that_is_too_long_is_not_vouched_for(self):
+        self.ask("write them")
+        self.edit("x.py", "X = 1\n")
+        self.run_("touch", act=lambda: (self.root / "logo.png").write_bytes(b"\x89PNG\0" * 300000))
+        self.review()
+        self.assertEqual((self.gate("Points")["state"], self.gate("Review")["text"]), ("good", "The changed line was read"))  # a picture has no lines
+        self.run_("python3 gen.py", act=lambda: self.write("cities.json", '{"name": "x"}\n' * 80000))
+        self.assertEqual((self.changed(self.one()), self.gate("Points")["state"], self.gate("Review")["state"], self.gate("Review")["brief"]), ("+1 −0 in 2 files", "idle", "idle", "1 file not reviewed"))
 
     def test_a_review_of_the_last_part_reads_only_that(self):
         self.ask("add parts")
@@ -1292,6 +1413,21 @@ class Row(Session):
         self.git("rebase", "-q", "theirs")
         self.done()
         self.assertEqual(self.changed(self.one()), "+2 −0 in 1 file")
+
+    def test_what_an_amended_commit_takes_away_is_shown(self):
+        self.begin_with({"a.py": "x = 1\n"})
+        self.theirs({"b.py": LONG})
+        self.write("mine.py", LONG)
+        self.write("other.py", LONG)
+        self.commit("My work of yesterday")
+        before = self.git("rev-parse", "HEAD~1")[:10]
+        self.ask("take it out again")
+        self.run_("git rm mine.py && git commit --amend", act=lambda: [self.git("rm", "-q", "mine.py"), self.git("commit", "-q", "--amend", "--no-edit")])
+        self.later(lambda: [self.edit("notes.py", GOOD), self.git("add", "-A"), self.git("commit", "-q", "--amend", "--no-edit")])  # and once more
+        self.assertEqual(self.changed(self.one()), "+2 −48 in 2 files")
+        self.assertIn(f"since commit {before}", self.gate("Review")["args"])
+        self.later(lambda: self.git("rebase", "-q", "theirs"))
+        self.assertEqual(self.changed(self.one()), "+2 −48 in 2 files")
 
     def test_who_made_a_commit(self):
         self.begin_with({"a.py": "x = 1\n"})

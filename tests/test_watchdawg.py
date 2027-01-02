@@ -129,6 +129,15 @@ class Project(unittest.TestCase):
 
 
 class Scope(Project):
+    def test_an_empty_repository_inside_stops_nothing(self):
+        self.write("price.py", "x = 1\n")
+        for name in ("sub", "a b/inner"):
+            self.write(f"{name}/c.txt", "c\n")
+            self.git("-C", name, "init", "-q")
+        out = self.watchdawg("scope")
+        self.assertIn("price.py", out)
+        self.assertNotIn("c.txt", out)
+
     def test_names_version_size_and_what_stands_out(self):
         self.change()
         out = self.watchdawg("scope")

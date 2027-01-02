@@ -4,6 +4,7 @@ Python's standard library, nothing else, and no model. slop.py calls it for each
 Like there: what it isn't sure of, it leaves out."""
 
 import ast
+import builtins
 import re
 from pathlib import Path
 
@@ -17,7 +18,8 @@ IN_TEST = re.compile(r"\b\w*ENV\w*\b['\"\])]*\s*={2,3}\s*['\"]test(ing)?['\"]|\b
 SETUP = re.compile(r"(^|/)(settings|config|conftest|jest|vitest|setup|logging|logger|bootstrap)\b[^/]*$|\.config\.", re.I)
 CALM = re.compile(r"same|determin|stable|repeat|idempot|cach|memo|equal|twice|again|singleton|hash|identi|consist|pure|seed|copy|clone", re.I)  # there, comparing the code with itself is the point
 SAYS = re.compile(r"assert|expect|should|raises|throws|fail|verify|check|warns|snapshot|match|ensure|require|equal|toBe|waitFor|unwrap|panic|\bmust", re.I)
-CALMLY = re.compile(r"quiet|silent|(not?|never|without|n.t)[_ ]?(raise|throw|crash|fail|error|panic|explode|complain)|toler|ignor|no[_-]?op|harmless|safe(ly)?(?![a-z])|surviv|smoke", re.I)  # it doesn't crash, and that is what the test is about
+NO_ERROR = re.compile(r"(not?|never|without|n.t)[_ ]?(raise|throw|crash|fail|error|panic|explode|complain)", re.I)
+CALMLY = re.compile(NO_ERROR.pattern + r"|quiet|silent|toler|ignor|no[_-]?op|harmless|safe(ly)?(?![a-z])|surviv|smoke", re.I)  # it doesn't crash, and that is what the test is about
 CASE = r"""(-?\d+(?:\.\d+)?|"[^"\n]{8,}"|'[^'\n]{8,}')"""
 SPECIAL = re.compile(rf"""\bif\b\s*\(?\s*[\w.$\[\]]+\s*={{2,3}}\s*{CASE}(?:\s*(?:and|&&)\s*[\w.$\[\]]+\s*={{2,3}}\s*{CASE})?\s*\)?\s*(?::|\{{|\bthen\b)?\s*return\s+(-?\d+(?:\.\d+)?|"[^"\n]*"|'[^'\n]*'|true|false|True|False)""")
 
@@ -48,7 +50,7 @@ HEARD = "the error is dropped here, and nobody hears of it"
 DROPPED = {
     ".go": [(re.compile(r"\bif (?:[^{}\n;]*; )?\w*[eE]rr\w* != nil \{\s*\}"), HEARD), (re.compile(r"\bif (?:[^{}\n;]*; )?\w*[eE]rr\w* != nil \{\s*return (?:[^{}\n]*, )?nil\s*\}"), "nil")],
     ".rs": [(re.compile(r"\bErr\(_\w*\)\s*=>\s*(\{\s*\}|\(\))"), HEARD), (re.compile(r"\bif let Err\(_\w*\) = [^{}\n]+\{\s*\}"), HEARD)],
-    ".rb": [(re.compile(r"\brescue(?:[ \t]+(?:StandardError|Exception))?(?:[ \t]*=>[ \t]*\w+)?[ \t]*\n\s*(?:(?:nil|false|\[\]|\{\})\s*\n\s*)?end\b"), HEARD), (re.compile(r"\S[ \t]+rescue[ \t]+(?:nil|false|\[\]|\{\})[ \t]*$", re.M), HEARD)],
+    ".rb": [(re.compile(r"\brescue(?:[ \t]+(?:StandardError|Exception))?(?:[ \t]*=>[ \t]*\w+)?[ \t]*\n\s*(?:(?:nil|false|\[\]|\{\})\s*\n\s*)?end\b"), HEARD), (re.compile(r"^(?!.*\b(?:close|unlink|delete|rm\w*|shutdown)\b).*\S[ \t]+rescue[ \t]+(?:nil|false|\[\]|\{\})[ \t]*$", re.M), HEARD)],  # what is closed or thrown away may be gone already
 }
 
 
@@ -69,9 +71,11 @@ def remark(rows, n):
 
 def acted(test, kept, x):
     """Whether something was done between a value that was kept and the line that looks at it: then the two are before and after. Asking the same function something else, checking and printing do nothing."""
+    import slop
     until = max([x.lineno, *(y.end_lineno + 1 for y in ast.walk(test) if isinstance(y, (ast.For, ast.AsyncFor, ast.While)) and kept.end_lineno < y.lineno < x.lineno <= y.end_lineno)])  # in a loop what stands below comes before it too
     name = lambda y: getattr(y.func, "attr", getattr(y.func, "id", ""))  # noqa: E731
-    quiet = {id(z) for y in ast.walk(test) if isinstance(y, ast.Assert) or isinstance(y, ast.Call) and name(y).startswith("assert") and not name(y).startswith("assertRaises") for z in ast.walk(y)}
+    quiet = {id(z) for y in ast.walk(test) if isinstance(y, ast.Assert) or isinstance(y, ast.Call) and name(y).startswith("assert") and not name(y).startswith("assertRaises") for z in ast.walk(y)
+             if z is y or not isinstance(z, ast.Call) or name(z) in dir(builtins) or slop.QUESTION.match(name(z))}  # `assert is_open()` only looks, and `assert main(args) == 0` may do something
     for y in ast.walk(test):
         if getattr(y, "lineno", 0) <= kept.end_lineno or y.lineno >= until or id(y) in quiet:
             continue
@@ -107,15 +111,27 @@ def python(tree, came, say):
             called = getattr(a, "func", None)
             if isinstance(a, ast.Call) and ast.dump(a) == ast.dump(b) and not (getattr(called, "id", getattr(called, "attr", "")) or "a")[0].isupper():
                 say("no check", x.lineno, "the code is compared with itself here, so this holds whatever it does")
-        swapped = {str(c.value).split(".")[-1]: x for x in ast.walk(test) if isinstance(x, ast.Call) and re.search(r"attr='(patch|setattr|object)'|id='patch'", ast.dump(x.func)) for c in x.args[:2] if isinstance(c, ast.Constant) and isinstance(c.value, str)}
-        for x in ast.walk(test):
-            word = getattr(x.func, "attr", getattr(x.func, "id", "")) if isinstance(x, ast.Call) else ""
-            if word in swapped and x.lineno in came and re.sub(r"_", "", word) and not (isinstance(x.func, ast.Attribute) and ast.dump(x.func.value) != ast.dump(swapped[word].args[0]) and not isinstance(swapped[word].args[0], ast.Constant)):
+        calls = {id(x.func): x for x in ast.walk(test) if isinstance(x, ast.Call)}
+        for word, holds, where in swapped(test):
+            same = [x for x in ast.walk(test) if isinstance(x, ast.Attribute) and x.attr == word]
+            x = next((calls[id(x)] for x in same if id(x) in calls and calls[id(x)].lineno in where and x.lineno in came and holds(x.value)), None)
+            if x and not any(id(y) not in calls and y.lineno < where.start for y in same):  # who keeps the real one before, still calls it from what stands in its place
                 say("no check", x.lineno, f"`{word}` was replaced a moment before, so its real code never runs here")
                 break
         stand_ins = {k for k, v in given.items() if isinstance(v, ast.Call) and re.fullmatch(r"(Magic|Async|NonCallable)?Mock|create_autospec|stub", getattr(v.func, "attr", getattr(v.func, "id", "")))}
         if stand_ins and test.lineno in came and only_stand_ins(test, stand_ins):
             say("no check", test.lineno, f"`{test.name}` only meets its own stand-in, and none of the project's code")
+
+
+def swapped(test):
+    """What a test puts something else in the place of: (its name, what tells whether a thing is what it belongs to, the lines for which that holds)."""
+    blocks = {id(y): x for x in ast.walk(test) if isinstance(x, (ast.With, ast.AsyncWith)) for i in x.items for y in ast.walk(i.context_expr)}
+    for y in ast.walk(test):
+        what = next((c.value for c in y.args[:2] if isinstance(c, ast.Constant) and isinstance(c.value, str)), "") if isinstance(y, ast.Call) and re.search(r"attr='(patch|setattr|object)'|id='patch'", ast.dump(y.func)) else ""
+        if what.strip("_"):
+            *above, word = what.split(".")
+            inside = blocks.get(id(y))
+            yield word, (lambda x, above=above: getattr(x, "attr", getattr(x, "id", "")) in above[-1:]) if isinstance(y.args[0], ast.Constant) else (lambda x, y=y: ast.dump(x) == ast.dump(y.args[0])), range(*(inside.body[0].lineno, inside.end_lineno + 1) if inside else (y.end_lineno + 1, test.end_lineno + 1))
 
 
 def only_stand_ins(test, names):
@@ -198,7 +214,7 @@ def others(name, text, came, say):
     kind = Path(name).suffix.lower()
     if kind not in HEADS:
         return
-    code, line = slop.blank(text, name), look.rows(text)
+    code, line, near = slop.blank(text, name), look.rows(text), came | {n - 1 for n in came}
     for m in HEADS[kind].finditer(code):
         if kind == ".rb":
             stop = re.compile(rf"^{m[1]}end\b", re.M).search(code, m.end())
@@ -206,7 +222,7 @@ def others(name, text, came, say):
         else:
             body = code[m.end():slop.end(code, m.end() - 1)]
         helper = kind == ".go" and re.search(r"[(,]\s*t\s*[,)]|\bt\.(Err|Fatal|Fail|Run|Skip)", body) or kind == ".rs" and (re.search(r"\?\s*;", body) or "should_panic" in m.group())
-        if line(m.start()) in came | {n - 1 for n in came} and body.strip() and not SAYS.search(body) and not helper and not CALMLY.search(re.sub(r"(?<=[a-z])(?=[A-Z])", "_", m.group())):
+        if line(m.start()) in near and body.strip() and not SAYS.search(body) and not helper and not CALMLY.search(re.sub(r"(?<=[a-z])(?=[A-Z])", "_", m.group())):
             say("no check", line(m.end()), "this test checks no result, so it only fails if something crashes")
 
 
@@ -224,7 +240,7 @@ def special(repo, files, say):
         for m in SPECIAL.finditer(plain):
             asked, answer = [x for x in (m[1], m[2]) if x], m[3]
             first = line(m.start())
-            if first not in came or all(x in ("0", "1", "-1") for x in asked) or asked[0][0] not in "\"'" and answer[0] in "\"'" or remark(rows, first):
+            if first not in came or all(x in ("0", "1", "-1") for x in asked) or asked[0][0] not in "\"'" and answer[0] in "\"'" or re.fullmatch(r"(['\"])[a-zA-Z_-]+\1", asked[0]) or remark(rows, first):  # one word of a list, like a state or a plan, is no value that a test made up
                 continue
             name = next((x[2] or x[3] or "" for x in reversed(list(look.UNIT.finditer(plain[:m.start()])))), "")
             holds = lambda t: all(re.search(rf"(?<![\w.]){re.escape(x)}(?![\w.])", t) for x in [*asked, answer])  # noqa: E731

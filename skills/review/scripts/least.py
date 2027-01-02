@@ -12,6 +12,7 @@ import look
 
 APART = re.compile(r"(^|/)(migrations?|seeds?|seeders?|scripts|bin|fixtures|alembic|examples?)/|(^|/)(seed|migrate)[^/]*$", re.I)  # here things run once, and nobody waits
 IN_PARTS = re.compile(r"(?-i:(?<![a-zA-Z])page|Page|(?<![a-zA-Z])tables?\b|Tables?\b)|offset|cursor|batch|chunk|attempt|retr(y|ies)|(?-i:(?<![a-zA-Z])tries|(?<=[a-z])Tries)|shard|statement|migration|sql|quer(y|ies)|tenant|schema", re.I)  # such a loop does already what it's told to do, or can't do it at once
+ANSWERS = set("first one one_or_none all scalar scalar_one scalar_one_or_none count get exists first_or_404 one_or_404 get_or_404".split())  # only here such a chain really asks
 SQL = re.compile(r"\s*(SELECT|INSERT)\b", re.I)
 FINDS = "findUnique|findUniqueOrThrow|findFirst|findFirstOrThrow|findMany|findOne|findOneBy|findById|findByPk|findAll|findBy|countDocuments"
 ASKS = re.compile(rf"\bawait\s+(?:(?:this\.)?(?:prisma|tx|trx|db|database|orm)(?:\.\w+){{1,2}}|(?:this\.)?\w*[rR]epo(?:sitory)?)\.(?:{FINDS}|create|insertOne)\(|\bawait\s+(?:[A-Z]\w*|(?:this\.)?\w+Model)\.(?:{FINDS})\(|"
@@ -56,6 +57,15 @@ def begins(node):
     return node.id if isinstance(node, ast.Name) else ""
 
 
+def links(call):
+    """The calls of a chain, the last one first: `session.query(User).filter_by(id=i).first()` are three."""
+    while isinstance(call, ast.Call):
+        yield call
+        call = call.func
+        while isinstance(call, ast.Attribute):
+            call = call.value
+
+
 def uses(node, wanted):
     return any(isinstance(x, ast.Name) and x.id in wanted for x in ast.walk(node))
 
@@ -86,14 +96,18 @@ def asked_in_python(text):
         return
     for target, over, body in loops(tree):
         one = {x.id for x in ast.walk(target) if isinstance(x, ast.Name)}
-        if IN_PARTS.search(" ".join([*one, ast.dump(over)])):
+        if IN_PARTS.search(" ".join([*one, ast.dump(over).replace("attr='query'", "")])):
             continue
         for x in within(body):
             if isinstance(x, ast.Call):
-                name = called(x.func)
-                given = [*x.args, *(k.value for k in x.keywords)]
+                name, every = called(x.func), list(links(x))
+                if isinstance(x.func, ast.Attribute) and x.func.attr in ANSWERS and re.search(r"(^|[._])(db|session|database)\.query$|(^|\.)[A-Z]\w*\.(query|objects)\.\w+$", called(every[-1].func)):
+                    name, asks = called(every[-1].func), True
+                else:
+                    every, asks = [x], False
+                given = [y for link in every for y in (*link.args, *(k.value for k in link.keywords))]
                 said = x.args[0].value if x.args and isinstance(x.args[0], ast.Constant) else ""
-                asks = (re.search(r"\.objects\.(get|filter|create|exclude|get_or_404)$", name)
+                asks = (asks or re.search(r"\.objects\.(get|filter|create|exclude|get_or_404)$", name)
                         or re.search(r"(^|[._])(cur|cursor|conn|connection|db|session|database)\.(execute|fetchrow|fetchval|fetch|fetch_one|scalar|scalars)$", name) and x.args and (isinstance(said, str) and SQL.match(said) or begins(x.args[0]) in ("select", "insert"))
                         or re.search(r"(^|[._])session\.get$", name) and x.args and isinstance(x.args[0], ast.Name) and x.args[0].id[:1].isupper())
                 if asks and any(uses(g, one) for g in given):

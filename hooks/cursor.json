@@ -3,53 +3,53 @@
   "hooks": {
     "sessionStart": [
       {
-        "command": "p=python3; [ -n \"$WINDIR\" ] && p=python; command -v \"$p\" >/dev/null || exit 0; exec \"$p\" \"${CURSOR_PLUGIN_ROOT}/skills/review/scripts/watch.py\"",
+        "command": "p=python3; [ -n \"$WINDIR\" ] && p=python; command -v \"$p\" >/dev/null || exit 0; exec \"$p\" -E \"${CURSOR_PLUGIN_ROOT}/skills/review/scripts/watch.py\"",
         "timeout": 15
       }
     ],
     "subagentStart": [
       {
-        "command": "p=python3; [ -n \"$WINDIR\" ] && p=python; command -v \"$p\" >/dev/null || { echo '{\"permission\":\"allow\"}'; exit 0; }; exec \"$p\" \"${CURSOR_PLUGIN_ROOT}/skills/review/scripts/watch.py\"",
+        "command": "p=python3; [ -n \"$WINDIR\" ] && p=python; command -v \"$p\" >/dev/null || { echo '{\"permission\":\"allow\"}'; exit 0; }; exec \"$p\" -E \"${CURSOR_PLUGIN_ROOT}/skills/review/scripts/watch.py\"",
         "timeout": 15
       }
     ],
     "beforeSubmitPrompt": [
       {
-        "command": "p=python3; [ -n \"$WINDIR\" ] && p=python; command -v \"$p\" >/dev/null || { echo '{\"continue\":true}'; exit 0; }; exec \"$p\" \"${CURSOR_PLUGIN_ROOT}/skills/review/scripts/watch.py\"",
+        "command": "p=python3; [ -n \"$WINDIR\" ] && p=python; command -v \"$p\" >/dev/null || { echo '{\"continue\":true}'; exit 0; }; exec \"$p\" -E \"${CURSOR_PLUGIN_ROOT}/skills/review/scripts/watch.py\"",
         "timeout": 15
       }
     ],
     "preToolUse": [
       {
-        "command": "p=python3; [ -n \"$WINDIR\" ] && p=python; command -v \"$p\" >/dev/null || { echo '{\"permission\":\"allow\"}'; exit 0; }; exec \"$p\" \"${CURSOR_PLUGIN_ROOT}/skills/review/scripts/watch.py\"",
+        "command": "p=python3; [ -n \"$WINDIR\" ] && p=python; command -v \"$p\" >/dev/null || { echo '{\"permission\":\"allow\"}'; exit 0; }; exec \"$p\" -E \"${CURSOR_PLUGIN_ROOT}/skills/review/scripts/watch.py\"",
         "timeout": 15,
         "matcher": "Shell|Write|Delete"
       }
     ],
     "postToolUse": [
       {
-        "command": "p=python3; [ -n \"$WINDIR\" ] && p=python; command -v \"$p\" >/dev/null || exit 0; exec \"$p\" \"${CURSOR_PLUGIN_ROOT}/skills/review/scripts/watch.py\"",
+        "command": "p=python3; [ -n \"$WINDIR\" ] && p=python; command -v \"$p\" >/dev/null || exit 0; exec \"$p\" -E \"${CURSOR_PLUGIN_ROOT}/skills/review/scripts/watch.py\"",
         "timeout": 15,
         "matcher": "Shell|Write"
       }
     ],
     "postToolUseFailure": [
       {
-        "command": "p=python3; [ -n \"$WINDIR\" ] && p=python; command -v \"$p\" >/dev/null || exit 0; exec \"$p\" \"${CURSOR_PLUGIN_ROOT}/skills/review/scripts/watch.py\"",
+        "command": "p=python3; [ -n \"$WINDIR\" ] && p=python; command -v \"$p\" >/dev/null || exit 0; exec \"$p\" -E \"${CURSOR_PLUGIN_ROOT}/skills/review/scripts/watch.py\"",
         "timeout": 15,
         "matcher": "Shell"
       }
     ],
     "stop": [
       {
-        "command": "p=python3; [ -n \"$WINDIR\" ] && p=python; command -v \"$p\" >/dev/null || exit 0; exec \"$p\" \"${CURSOR_PLUGIN_ROOT}/skills/review/scripts/watch.py\"",
+        "command": "p=python3; [ -n \"$WINDIR\" ] && p=python; command -v \"$p\" >/dev/null || exit 0; exec \"$p\" -E \"${CURSOR_PLUGIN_ROOT}/skills/review/scripts/watch.py\"",
         "timeout": 60,
         "loop_limit": null
       }
     ],
     "sessionEnd": [
       {
-        "command": "p=python3; [ -n \"$WINDIR\" ] && p=python; command -v \"$p\" >/dev/null || exit 0; exec \"$p\" \"${CURSOR_PLUGIN_ROOT}/skills/review/scripts/watch.py\"",
+        "command": "p=python3; [ -n \"$WINDIR\" ] && p=python; command -v \"$p\" >/dev/null || exit 0; exec \"$p\" -E \"${CURSOR_PLUGIN_ROOT}/skills/review/scripts/watch.py\"",
         "timeout": 15
       }
     ]

@@ -308,7 +308,10 @@ class Repo:
         try:
             if real.exists():
                 shutil.copy2(str(real), str(index))  # with its time: git needs that to notice an edit made in the same second
-            self.git("add", "-A", "--", ".", *([] if ignored else [":(exclude,glob).watchdawg/reviews/*.md"]), env=env)
+            add = ["add", "-A", "--", ".", *([] if ignored else [":(exclude,glob).watchdawg/reviews/*.md"])]
+            if self.git(*add, env=env, check=False) is None:  # a repository in here that has no commit yet stops git, and there is nothing of it that could be noted
+                inner = [x for x in self.git("ls-files", "-o", "-z", "--exclude-standard").split("\0") if x.endswith("/") and self.git("-C", x, "rev-parse", "-q", "--verify", "HEAD", check=False) is None]
+                self.git(*add, *(f":(exclude,top,literal){x}" for x in inner), env=env)
             return self.git("write-tree", env=env).strip()
         finally:
             for file in (index, Path(f"{index}.lock")):
@@ -800,8 +803,19 @@ def work(repo, head, tree):
     return bool(full) and repo.git("merge-base", "--is-ancestor", head, full, check=False) is None
 
 
+LATE = ". If commits of others came in since then, name what your own work comes after: `watchdawg scope BASE`"
+
+
+def began(repo, branch, commit):
+    """The commit at which some work began, where git doesn't show it: on the main branch, whatever it is called, or without one, part of it may stand in commits already."""
+    full = repo.branch(*MAIN)
+    full = (full and repo.git("symbolic-ref", "-q", full, check=False) or full).strip()
+    main = not full or branch in MAIN or full.split("/", 3)[-1] == branch.split("/", 2)[-1]
+    return commit if main and commit and repo.git("merge-base", commit, "HEAD", check=False) else ""
+
+
 def agreed(repo, data, tree):
-    """The plan that this change was made after, as it is now: {goal, text, done: the numbers of what was to be done}."""
+    """The plan that this change was made after, as it is now: {goal, text, done: the numbers of what was to be done, head: the commit at which it began}."""
     try:
         import plan
     except ImportError:  # as git's hook before a push this file stands alone, see docs/GATE.md. Then what `scope` noted counts
@@ -811,7 +825,7 @@ def agreed(repo, data, tree):
         return None
     rest, all_ = plan.left(repo, kept, tree)
     plan.claim(repo, kept, len(rest) < all_)
-    return {"goal": kept["goal"], "text": kept["text"], "done": [x.number for x in plan.parse(kept["text"]).done]} if len(rest) < all_ else None
+    return {"goal": kept["goal"], "text": kept["text"], "done": [x.number for x in plan.parse(kept["text"]).done], "head": kept["head"]} if len(rest) < all_ else None
 
 
 def scope(repo, args):
@@ -836,7 +850,10 @@ def scope(repo, args):
     elif here and head == old["head"] and not (args.base or whole or old["whole"]):
         base = old["versions"][0]
     else:
-        base, hint = (repo.nothing(), "") if whole else repo.base(args.base, head, tree)
+        made = agreed(repo, {"whole": whole}, tree)
+        since = not args.base and made and began(repo, branch, made["head"])
+        base, hint = (repo.nothing(), "") if whole else repo.base(args.base or since, head, tree)
+        hint = "It goes back to where the plan began" + LATE if since and base != head else hint
         if old and not (here and (old["versions"][0], old["whole"]) == (base, whole)):
             if old["tasks"] and (not old["closed"] or maybe and old["closed"] == "open"):  # on another branch, one that only waits for repairs has its report
                 die(f"a review isn't finished here: {about}. Go on with it: `scope --again`{'' if maybe else ', on its own branch'}. Or forget it and begin a new one: `scope --fresh`")
@@ -1182,10 +1199,10 @@ def cover(repo, args):
 
 
 def marks(head):
-    """Weight and state of a finding. They count only in front of its title: "a fixed price" is no repair."""
+    """Weight and state of a finding. They count only in front of its title: "a fixed price" is no repair. Behind "fixed" may stand the round or the commit and nothing else, because "fixed in part" isn't."""
     fields = re.split(r"\s*[·|]\s*", head)[:-1]
-    first = lambda words: next((m.group(1).lower() for m in (re.match(rf"\W*({words})\b", x, re.I) for x in fields) if m), "")
-    return first("blocker|should.fix|minor"), first("open|fixed|accepted")
+    first = lambda words: next((m.group(1).lower() for m in (re.match(rf"\W*({words})\b(?!\W*\?)", x, re.I) for x in fields) if m), "")
+    return first("blocker|should.fix|minor"), first(r"open|accepted|fixed(?=(\W+in)?(\W+round)?(\W+\w*\d\w*)?\W*$)")
 
 
 def small_ones(text, title="minor"):
@@ -1195,9 +1212,9 @@ def small_ones(text, title="minor"):
 
 
 def kept_points(text, *only):
-    """What the report says about each point of the plan: {number: is it settled?}. only: those with this word"""
+    """What the report says about each point of the plan: {number: is it settled?}. only: those with this word. Behind "done" stands a sign and then how one knows it, because "done in part" isn't."""
     part = "".join(re.findall(r"(?msi)^##[ \t]+plan\b[^\n]*\n(.*?)(?=^#{1,3} |\Z)", text))
-    return {int(n): word.lower() in ("done", "accepted") for n, word in re.findall(r"(?mi)^[-*+][ \t]+\**(\d+)\b\W*?[·|:]\W*(done|not done|open|accepted)\b(?=.*\w.*\w)", part) if not only or word.lower() in only}
+    return {int(n): word.lower() in ("done", "accepted") for n, word in re.findall(r"(?mi)^[-*+][ \t]+\**(\d+)\b\W*?[·|:]\W*(done(?=[^\w(,]*[·|:.;–—-])|not done\b|open\b|accepted\b)(?!\W*\?)(?=.*\w.*\w)", part) if not only or word.lower() in only}
 
 
 def report_problems(data, text):
@@ -1224,7 +1241,7 @@ def report_problems(data, text):
     for part in re.findall(r"(?ms)^### .*?(?=^##+ |\Z)", text):
         head = part.split("\n")[0][4:].strip()
         if not all(marks(head)):
-            yield "a finding begins with number · weight (blocker, should fix, minor) · state (open, fixed, accepted) · place · title: " + head
+            yield "a finding begins with number · weight (blocker, should fix, minor) · state (open, fixed, accepted, and what is fixed only in part is open) · place · title: " + head
         if not re.search(r"(?mi)^\W*case\b[^\w\n]*(\w|\n(?!\W*(cause|shown|repair|now|open)\W*:)\W*\w)", part):  # its own words, not another field
             yield "no case, no finding: " + head
         if not re.search(r"(?mi)^\W*shown\W+(ran|traced)\b", part):
@@ -1236,7 +1253,7 @@ def report_problems(data, text):
 
 def still_open(text):
     heads = [x.strip() for x in re.findall(r"(?m)^### (.*)$", text)]
-    return [x for x in heads if marks(x)[0] not in ("", "minor") and marks(x)[1] == "open"] + [f"the plan's point {n} isn't done" for n, done in kept_points(text).items() if not done]
+    return [x for x in heads if marks(x)[0] not in ("", "minor") and marks(x)[1] not in ("fixed", "accepted")] + [f"the plan's point {n} isn't done" for n, done in kept_points(text).items() if not done]
 
 
 def heavy(text):
@@ -1244,7 +1261,11 @@ def heavy(text):
     out = []
     for head in re.findall(r"(?m)^### (.*)$", text):
         if marks(head.strip())[0] not in ("", "minor"):
-            place, *title = [x for x in re.split(r"\s*[·|]\s*", head.strip()) if not re.fullmatch(r"\W*(\d+|blocker|should.fix|open|fixed|accepted)\W*", x, re.I)] or [""]
+            fields = re.split(r"\s*[·|]\s*", head.strip())
+            for words in (r"\d+\W*$", r"(blocker|should.fix)\b", r"(open|fixed|accepted)\b"):  # found as `marks` finds them, so "fixed in round 2" makes no other finding of it
+                at = next((n for n, x in enumerate(fields[:-1]) if re.match(r"\W*" + words, x, re.I)), len(fields))
+                fields = fields[:at] + fields[at + 1:]
+            place, *title = fields
             out.append([re.sub(r":\d.*$", "", place).strip("` "), " ".join(title or [place]).lower()])
     return out
 

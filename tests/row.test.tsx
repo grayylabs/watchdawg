@@ -285,6 +285,37 @@ test('a press that gets no answer says so, and shows how things are', async ($, 
   expect(await says(ui, /Watchdawg/)).toBe(false) // better none than one that isn't true any more
 })
 
+test('a row that is there from the first turn on says so before that turn ends', async ($, on) => {
+  const { asked } = engine(on, BOARD)
+  await $.session.start({ cwd: '/shop', surface: 'desktop' } as Parameters<typeof $.session.start>[0])
+  await settle()
+  expect(asked().map((x) => x.drawn)).toEqual([false])
+  await $.turn.start({ text: '', turnId: 't' })
+  await settle()
+  expect(asked().length).toBe(1) // no app has drawn it, so there is nothing new to tell
+  await band($)
+  for (let n = 0; n < 2; n++) await $.turn.start({ text: '', turnId: 't' })
+  await settle()
+  expect(asked().map((x) => x.drawn)).toEqual([false, true])
+  await $.session.end({ reason: 'clear', sessionId: 's1', resume: { id: 's1' } })
+  await $.turn.start({ text: '', turnId: 't' })
+  await settle()
+  expect(asked().map((x) => x.drawn)).toEqual([false, true, false]) // after /clear no session starts, and the row would be away until this turn ends
+})
+
+test('a row that is folded away says nothing in the place of a message, and is there when it is unfolded', async ($, on) => {
+  const { asked } = engine(on, BOARD)
+  await ends($)
+  const ui = await band($, 'desktop', { isCollapsed: true })
+  expect(await says(ui, /Watchdawg/)).toBe(true)
+  await ends($)
+  expect(asked().at(-1)?.drawn).toBe(false)
+  await ui.unmount()
+  await band($)
+  await ends($)
+  expect(asked().at(-1)?.drawn).toBe(true)
+})
+
 test('a row that is gone says nothing in the place of a message', async ($, on) => {
   const { answer, asked } = engine(on, BOARD)
   await ends($)
@@ -337,6 +368,7 @@ test('a press that is refused when a turn has begun gives back no button', async
   const pressed = ui.press({ key: 'go' })
   await settle()
   await $.turn.start({ text: '', turnId: 't' })
+  await settle()
   refuse('not now')
   await pressed
   expect(calls.at(-1)?.[1]).toMatch('could not start')
@@ -426,6 +458,15 @@ test('a fault of Watchdawg itself is heard', async ($, on) => {
   const { calls } = engine(on, { systemMessage: 'Watchdawg stumbled' })
   await ends($)
   expect(calls.at(-1)).toEqual(['toast', 'Watchdawg stumbled'])
+})
+
+test('another fault is heard too, and the same one only once', async ($, on) => {
+  const { calls, answer } = engine(on, { systemMessage: 'one' })
+  await ends($)
+  await ends($)
+  answer.now = JSON.stringify({ systemMessage: 'two' })
+  await ends($)
+  expect(calls.filter((x) => x[0] === 'toast').map((x) => x[1])).toEqual(['one', 'two'])
 })
 
 for (const nonsense of ['', 'null', 'Traceback', '{"text": "half"}']) {

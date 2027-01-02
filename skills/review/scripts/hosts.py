@@ -28,7 +28,7 @@ def read(event):
             given = json.loads(given)
         except ValueError:
             given = {}
-    given = out["tool_input"] = dict(given) if isinstance(given, dict) else {}
+    given = out["tool_input"] = {k: x for k, x in given.items() if k not in ("command", "file_path", "notebook_path") or isinstance(x, str)} if isinstance(given, dict) else {}
     if host(event) == "cursor":
         name = event["hook_event_name"]
         out["hook_event_name"] = EVENTS[name]

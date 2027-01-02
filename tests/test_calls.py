@@ -2,6 +2,7 @@
 
 import subprocess
 import sys
+import time
 import unittest
 from pathlib import Path
 
@@ -9,7 +10,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_watchdawg import Project  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "skills" / "review" / "scripts"))
-import calls  # noqa: E402
 import slop  # noqa: E402
 
 
@@ -34,7 +34,7 @@ class Pairs(unittest.TestCase):
                    ("A.java", "String x = a.stream().joining(\",\");\n", "String x = a.stream().collect(Collectors.joining(\",\"));\n"))
 
     def test_an_older_python_does_not_judge_newer_names(self):
-        self.assertEqual(slop.points("a.py", "import asyncio, itertools, datetime\nasyncio.TaskGroup()\nitertools.batched(x, 2)\ndatetime.UTC\n"), [])
+        self.assertEqual(slop.points("a.py", "import asyncio, itertools, datetime\nasyncio.TaskGroup()\nitertools.batched(x, 2)\ndatetime.UTC\nasyncio.tools.main()\n"), [])
 
     def test_names_that_depend_on_the_system(self):
         self.assertEqual(slop.points("a.py", "import os, signal, asyncio, subprocess\nos.fork()\nos.getuid()\nsignal.SIGKILL\nasyncio.ProactorEventLoop()\nsubprocess.CREATE_NEW_CONSOLE\n"), [])
@@ -44,7 +44,8 @@ class Pairs(unittest.TestCase):
                 self.assertEqual(slop.points("a.py", f"import {module}\n{module}.{name}(x)\n"), [], name)
 
     def test_made_up_names_in_modules_that_depend_on_the_system(self):
-        self.pairs("no such", *(("a.py", f"import {m}\n{m}.{bad}(x)\n", f"import {m}\n{m}.{good}(x)\n") for m, bad, good in (("os", "make_dirs", "makedirs"), ("signal", "on", "signal"), ("socket", "connect", "create_connection"), ("time", "now", "time"))))
+        self.pairs("no such", *(("a.py", f"import {m}\n{m}.{bad}(x)\n", f"import {m}\n{m}.{good}(x)\n") for m, bad, good in (("os", "make_dirs", "makedirs"), ("signal", "on", "signal"), ("socket", "connect", "create_connection"), ("time", "now", "time"), ("sys", "last_error", "last_traceback"), ("sys", "prompt", "ps1"), ("enum", "simple_enum", "_simple_enum"))))
+        self.assertEqual(slop.points("a.py", "import itertools\n\nif PY2:\n    zip = itertools.izip\n"), [])
 
     def test_answers_that_are_made_up(self):
         self.pairs("placeholder",
@@ -54,17 +55,20 @@ class Pairs(unittest.TestCase):
                    ("a.ts", "export function rate(from: string, to: string): number {\n  return 1.08;\n}\n", "export function rate(from: string, to: string): number {\n  return table[from + to];\n}\n"),
                    ("a.go", "func Rate(from string) float64 {\n\treturn 1.08\n}\n", "func Rate(_ string) float64 {\n\treturn 1.08\n}\n"),
                    ("a.rb", "def refund(charge, amount)\n  { 'id' => \"re_#{charge}\", 'status' => 'succeeded' }\nend\n", "def refund(charge, amount)\n  post('/refunds', charge: charge, amount: amount)\nend\n"))
-        for text in ("class A(Base):\n    def size(self, x):\n        return 42\n", "def port():\n    return 8080\n", "def is_open(x):\n    return True\n", "def size(x):\n    # the bank has only this one\n    return 42\n"):
+        for text in ("class A(Base):\n    def size(self, x):\n        return 42\n", "def port():\n    return 8080\n", "def is_open(x):\n    return True\n", "def size(x):\n    # the bank has only this one\n    return 42\n", "def rows(shelf):\n    return {'rows': []}\n"):
             self.assertEqual(slop.points("a.py", text), [], text)
 
     def test_what_is_unsafe_over_several_lines(self):
         self.pairs("unsafe",
                    ("a.py", "q = (\n    'SELECT a FROM b '\n    f\"WHERE c LIKE '%{term}%'\"\n)\n", "q = (\n    'SELECT a FROM b '\n    f\"WHERE c IN ({marks}) ORDER BY {column}\"\n)\n"),
                    ("a.ts", "const q = `SELECT a FROM b\n  WHERE c = '${id}'`;\n", "const q = sql`SELECT a FROM b\n  WHERE c = ${id}`;\n"),
+                   ("a.ts", "const q = await `UPDATE b SET c = ${id}`;\n", "const q = await tx<Row[]> `UPDATE b SET c = ${id}`;\n"),
                    ("a.php", "<?php\n$sql = \"SELECT a FROM b WHERE c LIKE '%$term%'\";\n", "<?php\n$sql = \"SELECT a FROM b ORDER BY $column\";\n"),
                    ("a.php", "<?php\n$x = \"<li>{$comment['body']}</li>\";\n", "<?php\n$x = \"<li>{$body}</li>\";\n"),
                    ("a.php", "<?php\n$token = md5($email . time());\n", "<?php\n$token = hash('sha256', $secret);\n"),
-                   ("a.go", 'import "math/rand"\n\nfunc newToken() string {\n\treturn text(rand.Intn(9))\n}\n', 'import "math/rand"\n\nfunc shuffle() string {\n\treturn text(rand.Intn(9))\n}\n'))
+                   ("a.go", 'import "math/rand"\n\nfunc newToken() string {\n\treturn text(rand.Intn(9))\n}\n', 'import "math/rand"\n\nfunc shuffle() string {\n\treturn text(rand.Intn(9))\n}\n'),
+                   ("a.ts", "class A {\n  newToken() {\n    return text(Math.random());\n  }\n}\n", "class A {\n  shuffled() {\n    return text(Math.random());\n  }\n}\n"),
+                   ("a.py", "import random\n\n\nclass A:\n    def new_token(self):\n        return text(random.random())\n", "import random\n\n\nclass A:\n    def shuffled(self):\n        return text(random.random())\n"))
 
     def test_keys_that_look_real(self):
         self.pairs("secret",
@@ -158,6 +162,94 @@ class Whole(Project):
         self.assertIn(("still used", "plan.js", 1), self.points(before, after))
         self.assertEqual(self.points({**before, "plan.js": "export const plan = (t) => dose({ a: t.a, b: t.b });\n"}, after), [])
 
+    def test_every_call_that_was_left_behind_and_none_that_was_adapted(self):
+        bill = ("def total(order, currency):\n    return order\n", "def total(order, currency, tax):\n    return order\n")
+        ts = ("export function total(a: number, b = (x) => x, c: string) {}\n", "export function total(a: number, b = (x) => x, c: string, d: string) {}\n")
+        for (old, new), name, text, wanted in [
+                (bill, "bill.py", "print(total(1, 'EUR'))\n", 3), (bill, "bill.py", "print(total(1, 'EUR', 2))\n", 0),
+                (bill, "shop.py", "from bill import total\nprint(total(1, currency='EUR', tax=2))\nprint(total(\n    1,\n    'EUR',\n))\n", 3), (bill, "shop.py", "from bill import total\nprint(total(*a), total('a', 'b', 'c'))\n", 0),
+                (bill, "shop.py", "from cart import total\nprint(total(1, 2))\n", 0), (bill, "shop.py", "def total(a, b):\n    return a\n\n\ntotal(1, 2)\n", 0), (bill, "shop.py", "from cart import *\nimport bill\nprint(total(1, 2))\n", 0),
+                (ts, "a.ts", "total(1, 'EUR');\n", 2), (ts, "b.ts", "import { total } from './a';\ntotal(1, 'EUR');\n", 2), (ts, "b.ts", "import { total } from './a';\ntotal(1, 'EUR', 2);\n", 0), (ts, "b.ts", "import { sum as total } from './a';\ntotal(1, 'EUR');\n", 0),
+                (("@given\n" + bill[0], "@given\n" + bill[1]), "shop.py", "from a import total\nprint(total(1, 2))\n", 0), (("@cache\n" + bill[0], "@cache\n" + bill[1]), "shop.py", "from a import total\nprint(total(1, 2))\n", 2),
+                (ts, "b.ts", "export const go = ({ total }) => total(1, 'EUR');\n", 0), (ts, "b.js", "total(1, 'EUR');\n", 1),
+                (("def a(x):\n    return x\n", "def a(x, y):\n    return x\n"), "b.py", "a(1)\n", 0)]:
+            home = "bill.py" if new is bill[1] else "a.ts" if new is ts[1] else "a.py"
+            after = {home: new, name: new + text if name == home else text}
+            self.assertEqual([p[1:] for p in self.points({home: old}, after) if p[0] == "still used"], [(name, wanted)] * bool(wanted), text)
+
+    def test_the_project_is_asked_once_for_many_new_files(self):
+        self.write("shop/price.py", "def price_of(x):\n    return x\n\n\nclass A:\n    def weight_of(self):\n        return 1\n")
+        self.write("web/price.ts", "export async function shelfOf(x) {\n  return x;\n}\npub(crate) fn nothing() {}\n")
+
+        class Repo:
+            root, start, env = self.root, ["git", "-C", str(self.root)], None
+
+            def git(self, *args):
+                return subprocess.run([*self.start, *args], capture_output=True, text=True).stdout
+        new = [(f"new/a{i}.py", f"def {name}(x):\n    return x\n") for i, name in enumerate(("price_of", "weight_of", "price_of", "shelfOf", "stock_of"))] + [(f"new/b{i}.ts", f"function {name}(x) {{}}\n") for i, name in enumerate(("shelfOf", "price_of"))]
+        one, asked, ask = Repo(), [], slop.ask
+        self.addCleanup(setattr, slop, "ask", ask)
+        slop.ask = lambda *x: asked.append(x) or ask(*x)
+        together = [slop.twins(one, n, text, "") for n, text in new]
+        self.assertEqual(len(asked), 2)
+        self.assertEqual(together, [slop.twins(Repo(), n, text, "") for n, text in new])
+        self.assertEqual([bool(x) for x in together], [True, False, True, False, False, True, False])
+
+    def test_a_name_that_comes_from_elsewhere_now(self):
+        bill, user = "def levies(x):\n    return x\n", "from bill import levies\nprint(levies(1))\n"
+        for now, wanted in (("from _bill import (\n    fees,\n    levies,\n)\n", 0), ("from _bill import (\n    fees,\n)\n", 1)):
+            self.assertEqual(len([p for p in self.points({"bill.py": bill, "b.py": user}, {"bill.py": now}) if p[0] == "still used"]), wanted, now)
+
+    def test_a_name_that_is_gone_and_only_told_about(self):
+        bill = "def levies(x):\n    return x\n"
+        for text, wanted in (("'''Before, levies(1) did this.\n\n>>> levies(1)\n'''\n", []), ("from bill import levies\nx = f'''{levies(1)}'''\n", [("still used", "b.py", 1)])):
+            self.assertEqual([p for p in self.points({"bill.py": bill, "b.py": text}, {"bill.py": bill.replace("levies", "whole")}) if p[0] == "still used"], wanted, text)
+
+    def test_a_call_in_a_file_that_is_too_large_to_be_read(self):
+        bill = "def levies(x):\n    return x\n"
+        large = "from bill import levies\n" + "a = 1  # one more line of many\n" * 40_000 + "levies(1)\n"
+        self.assertEqual([p for p in self.points({"bill.py": bill, "large.py": large}, {"bill.py": bill.replace("levies", "whole")}) if p[0] == "still used"], [])
+        self.assertEqual(self.points({"bill.py": bill, "large.py": large[:3000] + "\nlevies(1)\n"}, {"bill.py": bill.replace("levies", "whole")})[0][:2], ("still used", "large.py"))
+
+    def test_a_file_that_begins_with_a_mark_for_its_encoding(self):
+        call = "\ufefffrom bill import total\n\nprint(total(1))\n"
+        self.assertEqual(self.points({"bill.py": "def total(a):\n    return a\n", "shop.py": call}, {"bill.py": "def total(a, b):\n    return a\n"}), [("still used", "shop.py", 3)])
+        self.assertEqual(slop.fresh("\ufeffx = 1\ny = 2\n", "x = 1\ny = 3\n")[0], {2})
+
+    def test_a_method_of_the_same_name_somewhere_else(self):
+        for name, call, wanted in [("send_to", "Mail().send_to('x')", 1), ("send_to", "Mail().send_to('x', 'y')", 0), ("get", "{}.get(mail)", 0)]:
+            old = f"class Mail:\n    def {name}(self, a):\n        return self.inner.{name}(a)\n"
+            found = self.points({"mail.py": old, "a.py": f"from mail import Mail\n\n{call}\n"}, {"mail.py": old.replace("self, a", "self, a, b")})
+            self.assertEqual([p[:2] for p in found if p[0] == "still used"], [("still used", "a.py")] * wanted, call)
+
+    def test_functions_of_one_name_in_files_that_do_not_know_each_other(self):
+        before = {"a.mjs": "async function open(browser, name) {\n  return 1;\n}\n", "b.mjs": "import x from 'x';\nasync function open(browser, size, { phone = false } = {}) {\n  return 1;\n}\nopen(x, 2);\n", "c.mjs": "import { open } from './a.mjs';\nopen(x, 2);\n"}
+        after = {"a.mjs": "async function open({ browser, name }) {\n  return 1;\n}\n"}
+        self.assertEqual(self.points(before, after), [("still used", "c.mjs", 2)])
+        self.assertEqual(self.points({**before, "c.mjs": ""}, after), [])
+
+    def test_a_value_that_plain_javascript_may_leave_out(self):
+        old = "const entry = (word, text) => ({ word, text });\nuse(entry('a', 'b'), entry('c', 'd'), entry('e', 'f'));\n"
+        new = old.replace("(word, text) => ({ word,", "(word, text, language) => ({ word, language,")
+        self.assertEqual(self.points({"a.js": old}, {"a.js": new.replace("'f'", "'f', 'de'")}), [])
+        self.assertEqual(self.points({"a.js": old}, {"a.js": new}), [("still used", "a.js", 2)])
+        self.assertEqual(self.points({"a.js": "const add = (x) => plus(x);\nadd(1);\n"}, {"a.js": "const add = x => plus(x, 1);\nadd(1);\n"}), [])
+
+    def test_a_name_that_is_gone_and_has_another_meaning_now(self):
+        for name, old, new, wanted in [
+                ("a.ts", "function debounce(f) {\n  return f;\n}\nexport const x = debounce(go);\n", "import { debounce } from 'lodash';\nexport const x = debounce(go);\n", 0), ("a.ts", "function openMenu(f) {\n  return f;\n}\nexport const x = openMenu(go);\n", "const { openMenu } = useMenu();\nexport const x = openMenu(go);\n", 0),
+                ("a.ts", "function tidyUp(f) {\n  return f;\n}\nexport const x = tidyUp(go);\n", "export const x = tidyUp(go);\n", 1)]:
+            self.assertEqual(len([p for p in self.points({name: old}, {name: new}) if p[0] == "still used"]), wanted, new)
+        for text, wanted in [("from a import tidy\n\ntidy(1)\n", 1), ("from shop import tidy_all as tidy\n\ntidy.run(1)\n", 0), ("from numpy import tidy\n\ntidy(1)\n", 0), ("text = 'import os; print(1) > tidy'\n", 0)]:
+            self.assertEqual(len(self.points({"a.py": "def tidy(f):\n    return f\n", "b.py": text}, {"a.py": "x = 1\n"})), wanted, text)
+
+    def test_many_names_are_looked_for_at_once_where_lines_are_long(self):
+        names = [f"step{i}" for i in range(60)]
+        before = {"a.py": "".join(f"def {x}(a):\n    return a\n\n\n" for x in names), "data.txt": ("x" * 3000 + " step1x\n") * 6000, "b.py": "from a import step7\n\nstep7(1)\n"}
+        begun = time.time()
+        self.assertEqual(self.points(before, {"a.py": before["a.py"].replace("(a)", "(a, b)")}), [("still used", "b.py", 3)])
+        self.assertLess(time.time() - begun, 8)  # it takes half a second, and once took minutes
+
     def test_a_call_inside_of_a_text(self):
         before = {"form.py": "def stamp(ts):\n    return ts\n", "digest.py": "def lines(e):\n    return f'- {stamp(e.at)}'\n"}
         self.assertIn(("still used", "digest.py", 2), self.points(before, {"form.py": "def stamp(ts, zone):\n    return ts + zone\n"}))
@@ -191,7 +283,11 @@ class Whole(Project):
         for old, new, request, wanted in [
                 ("assert low(1) == 5", "assert low(1) == 6", "tidy up", 1), ("assert low(1) == 5", "assert low(1) == 6", "make it 6 instead of 5", 0), ("assert low(1) == 5", "assert abs(low(1)) == 5", "", 1), ("assert low(1) == 9", "assert low(1) == 6", "add 1 to it", 0),
                 ("assert low(1) == 5", "assert low(2) == 6", "tidy up", 0), ("assert low(1) == 5", "assert low(1)", "", 1), ("assert low(1) == 'five'", "assert low(1) == 'five, in all'", "", 0),
-                ("assert low(1) == 'Mug (1)'", "assert low(1) == 'Mug (1), 4.0 avg'", "show the average", 0)]:
+                ("assert low(1) == 'Mug (1)'", "assert low(1) == 'Mug (1), 4.0 avg'", "show the average", 0),
+                ("assert RULES == 'v1'", "assert RULES == 'v2'", "", 0), ("assert low(1).startswith('five')", "assert low(1).startswith(\n        'five, in all'\n    )", "", 0), ("assert low(1).startswith('five')", "assert low(1).count()", "", 1),
+                ("assert low(1) == {'a': 1}", "assert low(1) == {\n        'a': 1,\n        'b': 2,\n    }", "", 0), ("assert low(1) == {'a': 1}", "assert low(1) == {\n        'a': 2,\n        'b': 2,\n    }", "", 1), ("assert low(1) == [1, 2]", "assert low(1) == [1, 3]", "", 1), ("assert low(1) == ('a', 'b')", "assert low(1) == (\n        'a',\n        'b',\n    )", "", 0),
+                ("x = 1\n    assert low(x) == 5", "x = 2\n    assert low(x) == 6", "", 0), ("x = 1\n    assert low(x) == 5", "x = 1\n    assert low(x) == 6", "", 1), ("x = low(1)\n    assert x[0] == 1\n    assert x[1] == 2", "x = low(1)\n    assert x == [1, 2]", "", 0),
+                ("go()", "go()\n    pytest.skip('later')", "", 1), ("go()", "go()\n    if not which('jq'):\n        pytest.skip('needs jq')", "", 0)]:
             found = self.points({"a.py": code[0], "test_a.py": f"def test_low():\n    {old}\n"}, {"a.py": code[1], "test_a.py": f"def test_low():\n    {new}\n"}, request)
             self.assertEqual(len([p for p in found if p[0] == "tests changed"]), wanted, (old, new, found))
 

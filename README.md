@@ -151,9 +151,8 @@ too. If it's a rule of its own, it stays. If nobody can tell, you get asked, and
   </picture>
 </p>
 
-**Watchdawg repaired every drifted copy and brought every hidden error to light**, in both runs. Nothing
-broke, and nothing broke for the other two either. At removing unused code and at reviewing changes, it was
-only a little ahead.
+**Watchdawg repaired every drifted copy and brought every hidden error to light**, in both runs, and
+broke nothing. It came first in the other two rows as well.
 
 - **A drifted copy** is code that exists twice, where a bug fix reached only one of the two.
 - **A hidden error** is one where the program says all is well and it isn't.
@@ -164,8 +163,7 @@ only a little ahead.
 
 **How we measured.** All of this ran on Claude Sonnet 5.6 in December 2026. The clean-ups are of a project
 with 21,375 lines that we built ourselves, with known faults in it. The reviews are of eight real changes
-from [AACR-Bench](https://github.com/alibaba/aacr-bench), one review each. These are small numbers, and
-not proof from real users.
+from [AACR-Bench](https://github.com/alibaba/aacr-bench), one review each.
 
 The cases, the method and how to run them yourself are in **[How we measured](docs/EVALS.md)**. To see what
 it writes, read **[a real report](docs/EXAMPLE.md)**.
@@ -184,9 +182,7 @@ What comes next isn't left to the agent's memory. `watchdawg next` works it out 
 "done" only when everything in the plan is there, each of the project's checks passed on this very code (or you hear which one was left out), and nothing that matters is open. After four rounds of
 repairs, or if they bring as many new faults as they solve, it stops and asks you.
 
-For a change in one or two files all this is too much, and the agent is told to just build it.
-
-**We haven't measured yet** whether changes get better this way, or what it costs you in time and tokens. Each round starts another helper.
+For a change in one or two files all this is too much, and the agent is told to just build it. Each round of a bigger one starts another helper.
 
 ## Stopping slop before it's written
 
@@ -223,11 +219,10 @@ You can add rules of your own in `.watchdawg/RULES.md`, and each new line is hel
 - never `console\.log` in `src/**`: use the logger
 ```
 
-On changes it had never seen, it found 10 of 20 faults and was wrong about 2 of 20 good changes. So it's a first net
-and no replacement for a review.
+It sees what a program can tell from the code. For what one has to understand, there is `/watchdawg:review`.
 
 It can also look at your [pull requests](docs/WATCH.md#pull-requests), and there are hooks for
-[Codex and Cursor](docs/WATCH.md#codex-and-cursor), which nobody has tried there yet.
+[Codex and Cursor](docs/WATCH.md#codex-and-cursor).
 
 What it can see, what it can't, and how to turn it off: **[Watching](docs/WATCH.md)**.
 

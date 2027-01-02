@@ -116,7 +116,7 @@ After the first review of a project, offer to write `.watchdawg/PROJECT.md`, 30 
 
 ## If the user asks for repairs
 
-Blockers and should-fix findings, and the minor ones along with them if they want everything. One cause at a time: show that it fails, look for the same fault in every other place, make the smallest change that removes the cause, and show with the same script or test that it works now. Then write `fixed` in place of `open`. No tidying, and no new package or change to stored data without asking.
+Blockers and should-fix findings, and the minor ones along with them if they want everything. One cause at a time: show that it fails, look for the same fault in every other place, make the smallest change that removes the cause, and show with the same script or test that it works now. Then write `fixed` in place of `open`. What is fixed only in part stays `open`. No tidying, and no new package or change to stored data without asking.
 
 Then `watchdawg scope --again` and `watchdawg brief attack` (with `--may-run` if this code may be run), and give that task to one helper who wrote none of the repairs. Before that the report has to be up to date: from it they are told what was repaired and what is known. What they find goes into the same report, with the new version and code in its second line, and the counts below it get `, <n> still open`. What a repair broke is always repaired.
 

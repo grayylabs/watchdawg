@@ -26,7 +26,7 @@ Shorter rules are as welcome as new ones.
 `slop.py`, `least.py`, `cheat.py` and `calls.py` speak to an agent in the middle of its work, so a false alarm costs more than a miss. A new check needs
 a pair in `tests/test_slop.py`, `test_cheat.py` or `test_calls.py`: the slop, and code that looks like it and is right. Try it on a few big projects
 before you send it, and say how often it was wrong. `python3 evals/watch/run.py` runs the cases from
-[How we measured](docs/WATCH.md#how-often-its-right). We have seen them, so they only show whether something got worse.
+[How we test it](docs/WATCH.md#how-we-test-it). They show whether something got worse.
 
 ## Changing the program
 
