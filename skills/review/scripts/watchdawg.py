@@ -1,13 +1,18 @@
 #!/usr/bin/env python3
 """Watchdawg's own checks. Python 3.9 or later and git, nothing else. It sends nothing anywhere.
 
+  watchdawg.py plan             hold .watchdawg/run/plan.md against the project, before any of it is written
+  watchdawg.py next             the next step of the whole way, from the plan to the last repair
   watchdawg.py scope [BASE]     fix the version: what changed, where the risk is, who should read it
   watchdawg.py scope --all DIR  the same for code that is already there, as if all of it were new
   watchdawg.py scope --again    after repairs: go on with the same review, only what is new has to be read
   watchdawg.py brief [TASK...]  write the tasks for the readers, with the change in them
   watchdawg.py cover NAME:CODES a reader has answered with the codes that stand in the task: list what nobody has read
+  watchdawg.py run 'COMMAND'    run one of the project's checks, and note for which version it was and how it ended
+  watchdawg.py check [FILE...]  hold what documents, a report or imports say about this project against the project
   watchdawg.py prove same       do the old and the new version still do the same? Runs both
   watchdawg.py prove guards     would the tests notice if this change were wrong? Breaks it to see
+  watchdawg.py watch            look for slop in the lines that are new. Hooks do the same while an agent writes
   watchdawg.py gate [REPORT]    does the verdict belong to what is here now, and has every finding its case?
 
 Everything is kept in .watchdawg/run/, which git ignores.
@@ -18,6 +23,7 @@ import argparse
 import collections
 import contextlib
 import datetime
+import hashlib
 import json
 import os
 import re
@@ -39,8 +45,9 @@ except ImportError:  # Windows
 
 REFERENCES = Path(__file__).resolve().parent.parent / "references"
 LENSES = ("correctness", "safety", "quality", "interface", "release")
-TASKS = ("reader", "parts", "walk", "disprove", "attack")
-FORMAT = 3  # of scope.json
+MAIN = tuple("refs/" + x for x in ("remotes/origin/HEAD", "remotes/origin/main", "remotes/origin/master", "heads/main", "heads/master"))
+TASKS = ("reader", "parts", "walk", "disprove", "attack", "plan")
+FORMAT = 4  # of scope.json
 OURS = 946684800  # the time that our books bear, 1 January 2000. A patch can bring any content, but what it writes has the time of now
 PIECE = 300  # changed lines after which a reader passes a checkpoint
 PORTION = 400  # changed lines for each reader who gets only a part
@@ -124,23 +131,25 @@ def program(name):
 class Repo:
     """Only reads. Objects that git has to write go into our own folder, so nothing is left behind in yours."""
 
-    def __init__(self, fresh=False):
+    def __init__(self, fresh=False, home=None, wait=None):
+        """home: a folder outside of the project for what has to be written, when nothing may be left in it. wait: seconds for one call of git."""
         git, path = program("git")
-        self.bash, self.seen, self.asked, self.off = None, {}, set(), set()  # differences between two versions never change, so each is asked for once
+        self.wait, self.bash, self.seen, self.asked, self.off = wait, None, {}, set(), set()  # differences between two versions never change, so each is asked for once
         self.root, self.env = Path.cwd(), dict(os.environ, PATH=path, LC_ALL="C", GIT_OPTIONAL_LOCKS="0", GIT_NO_LAZY_FETCH="1", GIT_ALLOW_PROTOCOL="none")
         # Every call gets these. No hook and no file watcher runs, because a change can bring one along, and no setting of yours changes what a difference looks like.
         self.start = [git, "-c", f"core.hooksPath={os.devnull}", "-c", "core.fsmonitor=false", "-c", "core.splitIndex=false", "-c", "core.safecrlf=false",
                       "-c", "core.quotePath=false", "-c", "diff.suppressBlankEmpty=false", "-c", "log.showSignature=false"]
         self.sub, self.lock = self.git("rev-parse", "--show-prefix", name=True).rstrip("/"), None
         self.root = Path(self.git("rev-parse", "--show-toplevel", name=True))
-        self.run = self.root / ".watchdawg" / "run"
-        for place in (self.run.parent, self.run, self.run.parent / "reviews"):
-            if place.is_symlink() or place.exists() and not place.is_dir():
-                die(f"{place} is a link or a file, and Watchdawg writes only into a folder of its own. Take it away first")
-        brought = next((x for x in self.git("ls-files", "-z", "--", ":(top,icase).watchdawg").split("\0") if x and in_our_place(x)), None)
-        if brought:
-            place = "/".join(brought.split("/")[:2])
-            die(f"this branch brings its own {shown(place)}, and with that a change could vouch for itself. Take it out, from the disk too: git rm -r -f {shlex.quote(':/' + place)}")
+        self.run = home or self.root / ".watchdawg" / "run"
+        if not home:
+            for place in (self.run.parent, self.run, self.run.parent / "reviews"):
+                if place.is_symlink() or place.exists() and not place.is_dir():
+                    die(f"{place} is a link or a file, and Watchdawg writes only into a folder of its own. Take it away first")
+            brought = next((x for x in self.git("ls-files", "-z", "--", ":(top,icase).watchdawg").split("\0") if x and in_our_place(x)), None)
+            if brought:
+                place = "/".join(brought.split("/")[:2])
+                die(f"this branch brings its own {shown(place)}, and with that a change could vouch for itself. Take it out, from the disk too: git rm -r -f {shlex.quote(':/' + place)}")
         self.run.mkdir(parents=True, exist_ok=True)
         if fcntl:  # two may run at once, for example when two readers have answered: then the second one waits, and sees what the first one wrote
             with contextlib.suppress(OSError):  # some network disks can't do that
@@ -152,7 +161,7 @@ class Repo:
         objects = (self.root / self.git("rev-parse", "--git-path", "objects", name=True)).resolve().as_posix()
         self.env["GIT_ALTERNATE_OBJECT_DIRECTORIES"] = json.dumps(objects, ensure_ascii=False) if os.pathsep in objects else objects
         self.books = None if fresh else self.load()
-        self.store(self.books and self.books["objects"])
+        self.store("objects" if home else self.books and self.books["objects"])
         # Your settings can name filters that git runs on every file it stores. Git LFS and git-crypt go on running. Any other could start something that the change brings.
         for setting in self.filters("."):
             key, _, command = setting.partition("\n")
@@ -215,7 +224,7 @@ class Repo:
         return [str(self.bash), str(file)]
 
     def release(self):
-        if self.lock is not None:
+        if getattr(self, "lock", None) is not None:
             os.close(self.lock)
             self.lock = None
 
@@ -251,7 +260,7 @@ class Repo:
             "/" not in word or os.path.isabs(word) and self.root not in (*Path(os.path.normpath(word)).parents, *Path(word).resolve().parents))
 
     def git(self, *args, check=True, env=None, name=False, given=""):
-        done = subprocess.run([*self.start, *args], input=os.fsencode(given), capture_output=True, cwd=self.root, env=env or self.env)
+        done = subprocess.run([*self.start, *args], input=os.fsencode(given), capture_output=True, cwd=self.root, env=env or self.env, timeout=self.wait)
         if done.returncode == 0:
             return os.fsdecode(done.stdout).rstrip("\r\n") if name else done.stdout.decode("utf-8", "replace")
         if check:
@@ -299,15 +308,59 @@ class Repo:
         try:
             if real.exists():
                 shutil.copy2(str(real), str(index))  # with its time: git needs that to notice an edit made in the same second
-            self.git("add", "-A", "--", ".", *([] if ignored else [":(exclude,glob).watchdawg/reviews/*.md"]), env=env)
+            add = ["add", "-A", "--", ".", *([] if ignored else [":(exclude,glob).watchdawg/reviews/*.md"])]
+            if self.git(*add, env=env, check=False) is None:  # a repository in here that has no commit yet stops git, and there is nothing of it that could be noted
+                inner = [x for x in self.git("ls-files", "-o", "-z", "--exclude-standard").split("\0") if x.endswith("/") and self.git("-C", x, "rev-parse", "-q", "--verify", "HEAD", check=False) is None]
+                self.git(*add, *(f":(exclude,top,literal){x}" for x in inner), env=env)
             return self.git("write-tree", env=env).strip()
         finally:
             for file in (index, Path(f"{index}.lock")):
                 if file.exists():
                     file.unlink()
 
+    def code(self, tree):
+        """A fingerprint of a version without our own notes. It can be compared when git no longer has that version."""
+        rows = (x for x in self.git("ls-tree", "-r", "-z", "--full-tree", tree).split("\0") if x and not ours(x.partition("\t")[2]))
+        return hashlib.sha256("\0".join(rows).encode("utf-8", "surrogateescape")).hexdigest()
+
     def text(self, version, path):
         return self.git("cat-file", "blob", f"{version}:{path}", check=False)
+
+    def entries_of(self, version, names):
+        """{file: (mode, id)} for these files in a version. One that isn't there is left out."""
+        rows = (x.partition("\t") for x in self.git("ls-tree", "-r", "-z", version).split("\0"))
+        return {name: (about.split()[0], about.split()[-1]) for about, _, name in rows if name in names}
+
+    def ids(self, version, names):
+        return {name: x[1] for name, x in self.entries_of(version, names).items()}
+
+    def mixed(self, version, files):
+        """A version with other files put in: {file: (mode, id), or None for one that isn't there}."""
+        index = self.run / f"index-{secrets.token_hex(4)}"
+        env = dict(self.env, GIT_INDEX_FILE=str(index))
+        try:
+            self.git("read-tree", version, env=env)
+            self.git("update-index", "-z", "--index-info", env=env, given="".join(f"{x[0]} {x[1]}\t{n}\0" if x else f"0 {'0' * len(version)}\t{n}\0" for n, x in sorted(files.items())))
+            return self.git("write-tree", env=env).strip()
+        finally:
+            for file in (index, Path(f"{index}.lock")):
+                if file.exists():
+                    file.unlink()
+
+    def both(self, mine, base, theirs):
+        """The id of a text with the changes of two sides. Where they touch the same lines it takes theirs."""
+        files = [self.run / f"side-{secrets.token_hex(4)}" for _ in range(3)]
+        try:
+            for file, x in zip(files, (mine, base, theirs)):
+                file.write_bytes(subprocess.run([*self.start, "cat-file", "blob", x], capture_output=True, cwd=self.root, env=self.env, timeout=self.wait, check=True).stdout)
+            self.git("merge-file", "-q", "--theirs", *map(str, files))
+            return self.git("hash-object", "-w", "--no-filters", "--", str(files[0])).strip()
+        except (subprocess.CalledProcessError, SystemExit):  # no text, for instance
+            return theirs
+        finally:
+            for file in files:
+                if file.exists():
+                    file.unlink()
 
     def texts(self, files):
         """Which of these are text, although git calls them binary: a few odd characters don't make a file binary. Git is asked once for all of them, because there may be thousands."""
@@ -394,7 +447,7 @@ class Repo:
         if given:
             found, hint = self.meant(given)
             return found and self.left(found, given) or die(f"can't find {given}, or it has nothing in common with this branch"), hint
-        full = self.branch(*("refs/" + x for x in ("remotes/origin/HEAD", "remotes/origin/main", "remotes/origin/master", "heads/main", "heads/master")))
+        full = self.branch(*MAIN)
         name = re.sub("^refs/(heads|remotes)/", "", full)
         found = full and self.left(full, name)
         if found and found != head:
@@ -736,6 +789,45 @@ def reports(repo):
     return [p for p in sorted((repo.root / ".watchdawg" / "reviews").glob("*.md")) if p.is_file() and not p.is_symlink()]
 
 
+def same_work(repo, old, branch, head, tree):
+    """Does this review belong to what lies here? The same branch, or one that goes on from what was reviewed, be it a commit or work that wasn't committed yet."""
+    return (branch and old["branch"] == branch or repo.git("merge-base", "--is-ancestor", old["head"], head, check=False) is not None
+            and bool(old["commit"] or {f["path"] for f in old["files"]} <= repo.names(old["versions"][0], tree)))
+
+
+def work(repo, head, tree):
+    """Is there something that isn't in the main branch, committed or not?"""
+    if any(not ours(x) for x in repo.names(head or repo.git("mktree").strip(), tree)):
+        return True
+    full = head and repo.branch(*MAIN)
+    return bool(full) and repo.git("merge-base", "--is-ancestor", head, full, check=False) is None
+
+
+LATE = ". If commits of others came in since then, name what your own work comes after: `watchdawg scope BASE`"
+
+
+def began(repo, branch, commit):
+    """The commit at which some work began, where git doesn't show it: on the main branch, whatever it is called, or without one, part of it may stand in commits already."""
+    full = repo.branch(*MAIN)
+    full = (full and repo.git("symbolic-ref", "-q", full, check=False) or full).strip()
+    main = not full or branch in MAIN or full.split("/", 3)[-1] == branch.split("/", 2)[-1]
+    return commit if main and commit and repo.git("merge-base", commit, "HEAD", check=False) else ""
+
+
+def agreed(repo, data, tree):
+    """The plan that this change was made after, as it is now: {goal, text, done: the numbers of what was to be done, head: the commit at which it began}."""
+    try:
+        import plan
+    except ImportError:  # as git's hook before a push this file stands alone, see docs/GATE.md. Then what `scope` noted counts
+        return data.get("plan")
+    kept = plan.noted(repo.run)
+    if data["whole"] or not plan.follows(repo, kept):
+        return None
+    rest, all_ = plan.left(repo, kept, tree)
+    plan.claim(repo, kept, len(rest) < all_)
+    return {"goal": kept["goal"], "text": kept["text"], "done": [x.number for x in plan.parse(kept["text"]).done], "head": kept["head"]} if len(rest) < all_ else None
+
+
 def scope(repo, args):
     head = repo.commit("HEAD") or die("there is no commit yet to compare with")
     if args.again and (args.base or args.all or args.fresh):
@@ -744,9 +836,7 @@ def scope(repo, args):
     branch = (repo.git("symbolic-ref", "-q", "HEAD", check=False) or "").strip()
     root = repo.root.resolve()
     whole = [p.relative_to(root).as_posix() if p == root or root in p.parents else die(f"{p} isn't in this project") for p in ((Path.cwd() / x).resolve() for x in args.all or [])]
-    # the same line of work: the same branch, or one that goes on from what was reviewed, be it a commit or work that wasn't committed yet
-    here = old and (branch and old["branch"] == branch or repo.git("merge-base", "--is-ancestor", old["head"], head, check=False) is not None
-                    and bool(old["commit"] or {f["path"] for f in old["files"]} <= repo.names(old["versions"][0], tree)))
+    here = old and same_work(repo, old, branch, head, tree)
     maybe = here or old and not branch and not old["branch"]  # without a branch, an amended commit looks like other work, so it asks
     if old:
         about = f"{old['branch'].replace('refs/heads/', '') or 'a commit without a branch'}, begun at {old['begun'][:10]}, " + (
@@ -760,7 +850,10 @@ def scope(repo, args):
     elif here and head == old["head"] and not (args.base or whole or old["whole"]):
         base = old["versions"][0]
     else:
-        base, hint = (repo.nothing(), "") if whole else repo.base(args.base, head, tree)
+        made = agreed(repo, {"whole": whole}, tree)
+        since = not args.base and made and began(repo, branch, made["head"])
+        base, hint = (repo.nothing(), "") if whole else repo.base(args.base or since, head, tree)
+        hint = "It goes back to where the plan began" + LATE if since and base != head else hint
         if old and not (here and (old["versions"][0], old["whole"]) == (base, whole)):
             if old["tasks"] and (not old["closed"] or maybe and old["closed"] == "open"):  # on another branch, one that only waits for repairs has its report
                 die(f"a review isn't finished here: {about}. Go on with it: `scope --again`{'' if maybe else ', on its own branch'}. Or forget it and begin a new one: `scope --fresh`")
@@ -773,7 +866,8 @@ def scope(repo, args):
         codes = codes + [same or secrets.token_hex(4)]  # the report has to bear it. A change can't know it, so no report that comes with a change can pass for ours
     data = {"format": FORMAT, "versions": versions + [tree] * (tree != versions[-1]), "whole": whole, "branch": branch, "known": old["known"] if old else head if whole else base, "head": head,
             "begun": old["begun"] if old else head, "commit": head if repo.git("rev-parse", "HEAD^{tree}").strip() == tree else None, "closed": "", "codes": codes, "objects": repo.objects, "hint": hint,
-            "asked": old["asked"] if old else [], "tasks": old["tasks"] if old else []}
+            "asked": old["asked"] if old else [], "tasks": old["tasks"] if old else [], "rounds": old["rounds"] if old else {}}
+    data["plan"] = agreed(repo, data, tree)
     versions, files = data["versions"], everything(repo, data)
     empty = [p for p in whole if another and p != "." and not any(f["path"] == p or f["path"].startswith(p + "/") for f in files)]
     if empty or not files and not old:
@@ -809,6 +903,8 @@ def scope(repo, args):
     if dirty:
         print(f"NOTE     {some(map(shown, dirty))} is a repository of its own with uncommitted work in it, and that isn't compared. Review it there")
     print(f"Size     {data['size']}")
+    if data["plan"]:
+        print(f"Plan     {shown(data['plan']['goal'])}: {len(data['plan']['done'])} points to be done. The readers get it, and the report answers each (`## Plan`). If this change has nothing to do with it: `plan --drop`, and `scope` again")
     total, left = count(repo, data)
     if total > left or len(versions) > 2:
         print(f"Read     {total - left} of {total} changed lines, before now"
@@ -956,11 +1052,14 @@ def task(repo, data, name, words, pieces):
 NOTHING = "there is nothing in it that a reader should read. Generated and binary files are for you, and other names are not part of the change"
 
 
-def background(repo, data, about):
+def background(repo, data, about, plan=None):
     """What every reader has to know: what the change is for, what the team wrote down, what is decided."""
     facts = ["# This change\n"]
     if about:
         facts.append(f"It is meant to do this: {about}\nThat is a claim to check, not a fact.\n")
+    if plan:
+        facts.append("This was agreed before the work began. Say for each number under \"Done when\" whether it is so, and where you saw it. What was agreed and isn't there is a fault, and so is what was built although it stands under \"Left out\":\n\n"
+                     + "".join(f"> {x}\n" for x in plan["text"].strip().split("\n")))
     notes = repo.text(data["known"], MEMORY[1])
     if notes:
         facts.append("What the project's own team wrote down about it:\n\n" + notes.strip() + "\n")
@@ -977,6 +1076,9 @@ def too_big(files, task):
 
 
 def brief(repo, args):
+    if "plan" in (args.task or ()):
+        import plan
+        return plan.task(repo, args) if args.task == ["plan"] else die("`brief plan` comes before there is a change, so ask for it alone")
     data = scoped(repo)
     wanted, run, files = args.task or ["reader"], repo.run, []
     unknown = [x for x in wanted if x not in TASKS] + [x for x in args.lens or [] if x not in LENSES]
@@ -1000,7 +1102,7 @@ def brief(repo, args):
                        ("attack" in wanted and not any(len(f["read"]) < weight(f) for f in todo), "no line of the repairs is left that a reader has to read")):
         if wrong:
             die(why)
-    about = background(repo, data, args.about)
+    about, whole = background(repo, data, args.about), background(repo, data, args.about, agreed(repo, data, data["versions"][-1]))
     reading = "\n".join([reference("reading"), *map(reference, args.lens or [])])
     place = f"The project with the change: `{repo.root}`. Stay inside this folder.\nThe author's messages, which are claims too: `{run / 'messages.txt'}`"
     trials = ("Look first at what it reaches: a test suite may empty the database that it finds. Work in a temporary folder outside the project (`mktemp -d`), never in the user's files. Begin each command that writes with `cd THAT_FOLDER || exit 1`, "
@@ -1017,13 +1119,13 @@ def brief(repo, args):
             readers = 0
         for n in range(readers):  # each begins at another place, because nobody reads the end as well as the beginning
             begin = n * len(pieces) // readers
-            files.append(task(repo, data, f"reader-{n + 1}", "\n".join([reading, may, about, place]), pieces[begin:] + pieces[:begin]))
+            files.append(task(repo, data, f"reader-{n + 1}", "\n".join([reading, may, whole, place]), pieces[begin:] + pieces[:begin]))
     if "parts" in wanted:
         left = [f for f in changes(repo, data) if not args.only or f["path"] in args.only]
         again = left and any(x["name"].startswith("part-") and any(p["done"] for p in x["pieces"]) for x in data["tasks"])  # a second round goes on with what the first one left
         groups, rest = portions(data, left if again else readable, args.portion)
         for n, group in enumerate(groups, 1):
-            files.append(task(repo, data, f"part-{n}", "\n".join([reading, may, about, place, "Below stands your portion of the change. Others read the rest, but you may open every file."]), [group]))
+            files.append(task(repo, data, f"part-{n}", "\n".join([reading, may, whole, place, "Below stands your portion of the change. Others read the rest, but you may open every file."]), [group]))
         too_big(rest, "parts")
     if "walk" in wanted:
         before = "" if data["whole"] else f"The code before it: commit {data['versions'][0][:10]}\n"
@@ -1041,10 +1143,12 @@ def brief(repo, args):
               "No report in .watchdawg/reviews/ has a code of this review, so the attackers aren't told what was to be repaired. Write it first"
               + (f". Or, if you know that you wrote one of those that are there, put the code {data['codes'][0]} into it" if reports(repo) else "") + ", and run this again")
         found = report.read_text("utf-8", "replace") if report else ""
-        faults = re.findall(r"(?ms)^### .*?(?=^###? |\Z)", found) + [x for x in small_ones(found) if re.search(r"(?i)\bfixed\b", x)]
+        faults = re.findall(r"(?ms)^### .*?(?=^###? |\Z)", found) + [x for x in small_ones(found) if settled(x, "fixed")]
+        known = [x for x in small_ones(found) if x not in faults] + [x for title in ("open questions", "dropped") for x in small_ones(found, title)]
         words = [reference("reading"), reference("attack"), may, about, f"The project with the repairs: `{repo.root}`. Stay inside this folder.\nThe whole change: `{run / 'change.diff'}`. "
                  "Below stands what nobody has read yet: the repairs, each file compared with the version that was read.",
-                 "\n# The faults that were to be repaired\n", "\n".join(x.strip() + "\n" for x in faults) or "Not written down. Work them out from the repairs.\n"]
+                 "\n# The faults that were to be repaired\n", "\n".join(x.strip() + "\n" for x in faults) or "Not written down. Work them out from the repairs.\n",
+                 *(["\n# Already reported or dropped\n\nDon't bring these again, unless a repair has made one of them worse:\n", "\n".join(" ".join(x.split())[:400] for x in known) + "\n"] if known else [])]
         for n, group in enumerate(groups, 1):
             files.append(task(repo, data, "attack" + (f"-{n}" if len(groups) > 1 else ""), "\n".join(words), [group]))
         too_big(rest, "attack")
@@ -1095,20 +1199,29 @@ def cover(repo, args):
 
 
 def marks(head):
-    """Weight and state of a finding. They count only in front of its title: "a fixed price" is no repair."""
+    """Weight and state of a finding. They count only in front of its title: "a fixed price" is no repair. Behind "fixed" may stand the round or the commit and nothing else, because "fixed in part" isn't."""
     fields = re.split(r"\s*[·|]\s*", head)[:-1]
-    first = lambda words: next((m.group(1).lower() for m in (re.match(rf"\W*({words})\b", x, re.I) for x in fields) if m), "")
-    return first("blocker|should.fix|minor"), first("open|fixed|accepted")
+    first = lambda words: next((m.group(1).lower() for m in (re.match(rf"\W*({words})\b(?!\W*\?)", x, re.I) for x in fields) if m), "")
+    return first("blocker|should.fix|minor"), first(r"open|accepted|fixed(?=(\W+in)?(\W+round)?(\W+\w*\d\w*)?\W*$)")
 
 
-def small_ones(text):
-    """The list under "## Minor": every point with what hangs below it."""
-    part = "".join(re.findall(r"(?msi)^##[ \t]+minor\b[^\n]*\n(.*?)(?=^#{1,3} |\Z)", text))
+def small_ones(text, title="minor"):
+    """The list under "## Minor", or under another title: every point with what hangs below it."""
+    part = "".join(re.findall(rf"(?msi)^##[ \t]+{title}\b[^\n]*\n(.*?)(?=^#{{1,3}} |\Z)", text))
     return [x.strip() for x in re.split(r"(?m)^(?=[-*+] |\d+[.)] )", part) if re.match(r"[-*+] |\d+[.)] ", x)]
+
+
+def kept_points(text, *only):
+    """What the report says about each point of the plan: {number: is it settled?}. only: those with this word. Behind "done" stands a sign and then how one knows it, because "done in part" isn't."""
+    part = "".join(re.findall(r"(?msi)^##[ \t]+plan\b[^\n]*\n(.*?)(?=^#{1,3} |\Z)", text))
+    return {int(n): word.lower() in ("done", "accepted") for n, word in re.findall(r"(?mi)^[-*+][ \t]+\**(\d+)\b\W*?[·|:]\W*(done(?=[^\w(,]*[·|:.;–—-])|not done\b|open\b|accepted\b)(?!\W*\?)(?=.*\w.*\w)", part) if not only or word.lower() in only}
 
 
 def report_problems(data, text):
     """Is it about this version, and has every finding its case?"""
+    silent_ = [str(n) for n in (data["plan"] or {"done": []})["done"] if n not in kept_points(text)]
+    if silent_:
+        yield f"the report doesn't say what became of the plan's point {', '.join(silent_)}. Under `## Plan`, a line for each: - 1 · done (or: not done, or: accepted, if the user said so) · how you know"
     small = small_ones(text)
     if not re.search(rf"\b{data['codes'][-1]}\b", text):
         yield f"the report is not about this version. When it is, write its code behind the version: code {data['codes'][-1]}"
@@ -1128,7 +1241,7 @@ def report_problems(data, text):
     for part in re.findall(r"(?ms)^### .*?(?=^##+ |\Z)", text):
         head = part.split("\n")[0][4:].strip()
         if not all(marks(head)):
-            yield "a finding begins with number · weight (blocker, should fix, minor) · state (open, fixed, accepted) · place · title: " + head
+            yield "a finding begins with number · weight (blocker, should fix, minor) · state (open, fixed, accepted, and what is fixed only in part is open) · place · title: " + head
         if not re.search(r"(?mi)^\W*case\b[^\w\n]*(\w|\n(?!\W*(cause|shown|repair|now|open)\W*:)\W*\w)", part):  # its own words, not another field
             yield "no case, no finding: " + head
         if not re.search(r"(?mi)^\W*shown\W+(ran|traced)\b", part):
@@ -1140,7 +1253,26 @@ def report_problems(data, text):
 
 def still_open(text):
     heads = [x.strip() for x in re.findall(r"(?m)^### (.*)$", text)]
-    return [x for x in heads if marks(x)[0] not in ("", "minor") and marks(x)[1] == "open"]
+    return [x for x in heads if marks(x)[0] not in ("", "minor") and marks(x)[1] not in ("fixed", "accepted")] + [f"the plan's point {n} isn't done" for n, done in kept_points(text).items() if not done]
+
+
+def heavy(text):
+    """The findings that weigh something, whatever became of them: [file, title]."""
+    out = []
+    for head in re.findall(r"(?m)^### (.*)$", text):
+        if marks(head.strip())[0] not in ("", "minor"):
+            fields = re.split(r"\s*[·|]\s*", head.strip())
+            for words in (r"\d+\W*$", r"(blocker|should.fix)\b", r"(open|fixed|accepted)\b"):  # found as `marks` finds them, so "fixed in round 2" makes no other finding of it
+                at = next((n for n, x in enumerate(fields[:-1]) if re.match(r"\W*" + words, x, re.I)), len(fields))
+                fields = fields[:at] + fields[at + 1:]
+            place, *title = fields
+            out.append([re.sub(r":\d.*$", "", place).strip("` "), " ".join(title or [place]).lower()])
+    return out
+
+
+def settled(point, words="fixed|accepted"):
+    """Whether a minor point bears such a word as its state, between signs: "the fee is fixed at 5" says nothing about a repair."""
+    return bool(re.search(rf"[:.,;·(]\s*({words})\s*([:.,;·)]|$)", point, re.I))
 
 
 def not_covered(text):
@@ -1186,6 +1318,7 @@ def gate(repo, args):
         if not sent:
             return 0
     data = scoped(repo, unchanged=False)
+    data["plan"] = agreed(repo, data, data["versions"][-1])
     versions = sent or [repo.tree()]
     now = versions[-1]
     if args.report and (Path(args.report).is_symlink() or not Path(args.report).is_file()):
@@ -1216,8 +1349,26 @@ def gate(repo, args):
     for s in stop or still_open(text):
         print("  - " + s)
     if not sent:
-        repo.save(dict(data, closed="" if stop else "open" if still_open(text) else "done"))  # so that the next `scope` knows whether it has to ask
+        data["rounds"] = dict(data["rounds"], **({} if stop else {str(len(data["versions"]) - 1): heavy(text)}))  # what each round found, so that somebody notices when they don't get fewer
+        repo.books = dict(data, closed="" if stop else "open" if still_open(text) else "done")  # so that the next `scope` knows whether it has to ask
+        if repo.books["closed"] == "done":
+            repo.books["rounds"] = {}  # what comes now is counted anew
+        repo.save(repo.books)
+        if repo.books["closed"] == "done" and data["plan"]:
+            with contextlib.suppress(ImportError):
+                import plan
+                plan.close(repo, data["plan"]["goal"])
     return 1 if stop else 2 if still_open(text) else 0
+
+
+def plan_(repo, args):
+    import plan
+    return plan.plan(repo, args)
+
+
+def next_(repo, args):
+    import plan
+    return plan.next_(repo, args)
 
 
 def prove(repo, args):
@@ -1230,6 +1381,11 @@ def check(repo, args):
     return facts.check(repo, args)
 
 
+def watch(repo, args):
+    import watch as eyes
+    return eyes.by_hand(repo, args)
+
+
 def remember(repo, args):
     import facts
     return facts.run(repo, args)
@@ -1238,6 +1394,13 @@ def remember(repo, args):
 def main():
     top = argparse.ArgumentParser(prog="watchdawg.py", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = top.add_subparsers(dest="command", metavar="command")
+    p = sub.add_parser("plan", help="hold the plan in .watchdawg/run/plan.md against the project: files and names that aren't there, what exists already, who else calls it. Exit code 1: something in it is wrong")
+    p.add_argument("--drop", action="store_true", help="this plan isn't followed any more")
+    p.set_defaults(run=plan_)
+    p = sub.add_parser("next", help="what comes next, from the plan to the last repair. Exit code 0: nothing is left. 1: this is next. 2: the user has to decide")
+    p.add_argument("--rounds", type=int, metavar="N", help="how many rounds of repairs at most (default: 4, and fewer if they bring as many faults as they solve)")
+    p.add_argument("--without", action="append", metavar="COMMAND", help="leave this check out, because it failed before the change too or can't run here (may be repeated)")
+    p.set_defaults(run=next_)
     p = sub.add_parser("scope", help="fix the version and list what changed")
     p.add_argument("base", nargs="?", help="branch or commit to compare with")
     p.add_argument("--all", nargs="+", metavar="PATH", help="look over code that is already there: these files or folders, or . for everything")
@@ -1281,6 +1444,12 @@ def main():
     p.add_argument("--old", metavar="REF", help="without FILE: the code that changed since then (default: the last commit)")
     p.add_argument("--all", action="store_true", help="without FILE: all code, not only what changed")
     p.set_defaults(run=check)
+    p = sub.add_parser("watch", help="look for slop in the lines that are new: swallowed errors, stand-ins, tests that check nothing, code that exists already. Exit code 1: something there hides a fault")
+    p.add_argument("--old", metavar="REF", help="what to compare with (default: the last commit)")
+    p.add_argument("--request", metavar="TEXT", help="what the user asked for, to notice packages, files and settings that it doesn't mention")
+    p.add_argument("--github", action="store_true", help="print notes that GitHub shows beside the lines of a pull request")
+    p.add_argument("--json", action="store_true", help="print the points as JSON")
+    p.set_defaults(run=watch)
     p = sub.add_parser("run", help="run a command here and remember how it ended, and for which version of the code")
     p.add_argument("run_", metavar="CMD")
     p.set_defaults(run=remember)
