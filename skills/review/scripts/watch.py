@@ -140,12 +140,18 @@ def places(event):
     given, cwd = event.get("tool_input") or {}, event.get("cwd") or os.getcwd()
     files = event.get("files") or [x for x in (given.get("file_path"), given.get("notebook_path")) if x]
     if files:
-        return [x for x in dict.fromkeys(root_of(os.path.join(cwd, f)) for f in files) if x]
+        return [x for x in dict.fromkeys(root_of(os.path.join(cwd, f)) for f in files) if x and not for_a_while(x)]
     found = [root_of(cwd)]
     with contextlib.suppress(ValueError):
         words = shlex.split(given.get("command", "")[:4000], comments=True)
         found += [root_of(p) for p in (os.path.join(cwd, os.path.expanduser(w.rstrip(";"))) for w in words[:200] if "/" in w or w.strip(".~")) if os.path.exists(p)]
-    return list(dict.fromkeys(x for x in found if x))[:4]
+    return [x for x in dict.fromkeys(found) if x and not for_a_while(x)][:4]
+
+
+def for_a_while(root):
+    """A copy in the system's temporary folder, to try something out. Nobody keeps what is written there, unless the session itself works in it."""
+    temp, own = os.path.realpath(tempfile.gettempdir()), os.path.realpath(os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd())
+    return root.startswith(temp + os.sep) and not own.startswith(temp + os.sep)
 
 
 def remember(memory, root):
@@ -394,7 +400,7 @@ def before(event, memory):
     data["seen"] = dict([*data["seen"].items(), (mark(command), [base, seen, data["edits"]])][-20:])  # the folder too: afterwards we are told the one to which a `cd` in the command led
     if data["roots"].get(root_of(base), {}).get("free") or [mark(command), True] in data["refused"] or wanted(command, data["asked"]):
         return None
-    why = guard.reason(command, base, {r: x["open"] for r, x in data["roots"].items()})
+    why = guard.reason(command, base, {r: x["open"] for r, x in data["roots"].items()}, for_a_while)
     if why:
         data["refused"] = [x for x in data["refused"] if x[0] != mark(command)] + [[mark(command), False]]
         return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "ask", "permissionDecisionReason": "Watchdawg: " + why}}

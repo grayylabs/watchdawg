@@ -235,12 +235,12 @@ Whatever can be looked up, a program looks up, and that uses no tokens. Your age
   our own 625 tests shrinks from about 11,000 tokens to about 400. Nothing is lost: all of it lies in `.watchdawg/run/output.txt`.
 - **Helpers come only when they're worth it.** Up to 20 changed lines that touch nothing expensive, your agent reads
   itself. Helpers that only read don't get the rules for writing.
-- **Nothing is read twice without a reason.** After a repair only the repair is read, if possible by the helper who knows the
-  code already.
+- **Nothing is read twice without a reason.** One helper reads the change, and your agent opens only the places that its list
+  names. After a repair only the repair is read.
 - **It knows when to stop.** After four rounds of repairs, or earlier if they don't help, it asks you.
 
-What it doesn't save on: every changed line is read, every repair is attacked, and faults are looked for by the model you chose, not by
-a smaller one.
+What it doesn't save on: every changed line is read, the repairs are attacked by somebody who didn't make them, and faults are looked
+for by the model you chose, not by a smaller one.
 
 You can help too. Start a new session for each topic, because an agent goes through everything said before again with each step.
 

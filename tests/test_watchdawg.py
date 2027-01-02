@@ -1604,6 +1604,16 @@ class CoverAndGate(Project):
         self.watchdawg("scope", "--fresh")
         self.assertFalse((self.root / ".watchdawg/run/claims.md").exists())
 
+    def test_first_it_is_noted_what_was_read(self):
+        self.watchdawg("brief")
+        self.write("orders.py", AFTER.replace("fee = 0", "fee = 1"))
+        self.watchdawg("scope", "--again")
+        self.assertIn("cover reader-1:", self.watchdawg("brief", "attack", code=1))  # else the whole change would be attacked, by many helpers
+        self.assertFalse((self.root / ".watchdawg/run/brief-attack.md").exists())
+        self.watchdawg("cover", self.code("reader-1"), code=1)  # the repair is still unread
+        self.watchdawg("brief", "attack")
+        self.assertIn("+    fee = 1", self.task("attack"))
+
     def test_attack_needs_repairs(self):
         self.assertIn("no repairs to attack", self.watchdawg("brief", "attack", code=1))
 

@@ -145,11 +145,18 @@ def homes():
     return {str(x) for home in {os.path.expanduser("~"), os.path.realpath(os.path.expanduser("~"))} for x in (Path(home), *Path(home).parents)}
 
 
-def reason(command, cwd, before):
-    """Why the user should be asked first, or nothing. `before`: {project: files that weren't committed when the work began, None if nobody looked}."""
+def throwaway(command):
+    """Names that hold a folder which this very command has just made with mktemp, and nothing else."""
+    made = re.findall(r"(?<![\w$])(\w+)=[\"']?(?:\$\(mktemp(?: [^()`;&|]*)?\)|`mktemp(?: [^()`;&|]*)?`)[\"']?(?=[\s;&|]|$)", command)
+    return {x for x in made if len(re.findall(rf"(?<![\w$]){x}=", command)) == made.count(x) and not re.search(rf"\b(for|read|select|export|unset|local|declare)\b[^;&|\n]*\b{x}\b(?!=)", command)}
+
+
+def reason(command, cwd, before, for_a_while=lambda path: False):
+    """Why the user should be asked first, or nothing. `before`: {project: files that weren't committed when the work began, None if nobody looked}. for_a_while: says of a path whether it is only a copy to try something out."""
     import checks  # it asks this file how a line is taken apart
     if not RISKY.search(command):
         return ""
+    made = throwaway(command)
     for step in checks.steps(command, cwd):
         given, program, rest = bare(step["words"])
         flags = "".join(x[1:] for x in rest if re.fullmatch(r"-[A-Za-z]+", x))
@@ -159,12 +166,16 @@ def reason(command, cwd, before):
         if program == "rm" and ({"r", "R"} & set(flags) or "--recursive" in rest):
             for target in (x for x in rest if not x.startswith("-")):
                 place = re.sub(r"(^|/)\*$", r"\1", target)  # all that is in it
-                there = os.path.normpath(os.path.join(step["folder"], os.path.expanduser(re.sub(r"^\$(HOME|\{HOME\})(?=/|$)", "~", place))))
+                clear = os.path.expanduser(re.sub(r"^\$(HOME|\{HOME\})(?=/|$)", "~", place))
+                there = os.path.normpath(os.path.join(step["folder"], clear))
                 if there in homes() or re.fullmatch(r"/(Users|home|etc|usr|var|System|Library|Applications)(/\w+)?/?", place):
                     return f"`rm` would delete {shown(target)} with all that is in it, and nothing brings it back."
+                inside_ = re.match(r"\$(\w+)/|\$\{(\w+)\}/", place)
+                if ".." not in place and (inside_ and (inside_[1] or inside_[2]) in made or for_a_while(os.path.realpath(there))):
+                    continue
                 folder, name = os.path.split(there)
                 inside = os.path.join(folder, ".git")
-                if name[:1] == "." and fnmatch.fnmatchcase(".git", name) and (re.search(r"[$`{]", folder) or os.path.exists(inside) or glob.glob(inside)):  # also by `.*`. Where a variable leads nobody knows
+                if name[:1] == "." and fnmatch.fnmatchcase(".git", name) and (re.search(r"[$`{]", folder + os.path.dirname(clear)) or os.path.exists(inside) or glob.glob(inside)):  # also by `.*`. Where a variable leads nobody knows
                     return "This deletes `.git`, and with it the whole history that isn't pushed."
         elif program in INSTALLS and rest and rest[0] in INSTALLS[program]:
             place = "npm" if program in ("npm", "pnpm", "yarn", "bun") else "pip"

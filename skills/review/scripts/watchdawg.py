@@ -1094,12 +1094,15 @@ def brief(repo, args):
     readable = [dict(f, read=set()) for f in now if not f["skip"] and (f["path"] in args.only if args.only else not re.search(KEYS, f["path"], re.I))]
     todo = changes(repo, data) if "attack" in wanted else []
     claims = run / "claims.md"
+    unnoted = list(dict.fromkeys(x["name"] for x in data["tasks"] if x["name"].startswith(("reader-", "part-"))))
     # first everything that can be wrong, then the first task: a task that is written anew has other codes
     for wrong, why in ((unreadable, f"{', '.join(unreadable)} can't be given to a reader. Look at it yourself"),
                        ({"reader", "parts"} & set(wanted) and not readable, NOTHING),
                        ("walk" in wanted and not args.may_run, "using it means running it. If this code may be run, say so with --may-run"),
                        ("disprove" in wanted and not claims.exists(), "write the claims to .watchdawg/run/claims.md first"),
                        ("attack" in wanted and len(data["versions"]) < 3, "there are no repairs to attack: nothing changed since the review. After repairing, run `scope --again` first"),
+                       ("attack" in wanted and unnoted and not any(p["done"] for x in data["tasks"] for p in x["pieces"]),
+                        f"what {' and '.join(unnoted)} read isn't noted yet, so the whole change would be attacked and not only the repairs. First: " + "cover " + " ".join(f"{x}:<the codes in its first line>" for x in unnoted)),
                        ("attack" in wanted and not any(len(f["read"]) < weight(f) for f in todo), "no line of the repairs is left that a reader has to read")):
         if wrong:
             die(why)
