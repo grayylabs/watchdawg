@@ -888,18 +888,19 @@ class Commands(Session):
         copy = self.temp / "tmp.x"
         (copy / ".git").mkdir(parents=True)
         self.ask("review it")
-        self.assertEqual(self.before(f"rm -rf {copy}/.git"), "")
-        self.assertTrue(self.before(f"rm -rf '{copy}/../../{self.root.name}/.git'"))
+        place = copy.as_posix()  # in bash a path of Windows has these slashes too
+        self.assertEqual(self.before(f"rm -rf {place}/.git"), "")
+        self.assertTrue(self.before(f"rm -rf '{place}/../../{self.root.name}/.git'"))
         self.start = str(copy)  # now it is what the session works on
-        self.assertTrue(self.before(f"rm -rf {copy}/.git"))
+        self.assertTrue(self.before(f"rm -rf {place}/.git"))
 
     def test_what_is_tried_out_in_a_copy_is_nobodys_work(self):
         copy = self.temp / "tmp.x"
         shutil.copytree(self.root, copy)
         self.ask("review it")
         for place, held in ((copy, False), (self.root, True)):
-            self.run_(f"cd {place} && ls", act=lambda: None)
-            self.run_(f"cat > {place}/pay.py", act=lambda place=place: (place / "pay.py").write_text(BAD, "utf-8"))
+            self.run_(f"cd {place.as_posix()} && ls", act=lambda: None)
+            self.run_(f"cat > {place.as_posix()}/pay.py", act=lambda place=place: (place / "pay.py").write_text(BAD, "utf-8"))
             self.assertEqual(self.stop().get("decision") == "block", held, place)
 
     def test_a_package_with_almost_the_right_name(self):
