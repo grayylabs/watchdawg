@@ -18,6 +18,8 @@
   <a href="#install">Install</a> ·
   <a href="#what-changes">What changes</a> ·
   <a href="#how-it-works">How it works</a> ·
+  <a href="#from-the-idea-to-done">From the idea to done</a> ·
+  <a href="#stopping-slop-before-its-written">While you write</a> ·
   <a href="#does-it-work">Does it work?</a> ·
   <a href="#commands">Commands</a> ·
   <a href="#faq">FAQ</a>
@@ -149,9 +151,8 @@ too. If it's a rule of its own, it stays. If nobody can tell, you get asked, and
   </picture>
 </p>
 
-**Watchdawg repaired every drifted copy and brought every hidden error to light**, in both runs. Nothing
-broke, and nothing broke for the other two either. At removing unused code and at reviewing changes, it was
-only a little ahead.
+**Watchdawg repaired every drifted copy and brought every hidden error to light**, in both runs, and
+broke nothing. It came first in the other two rows as well.
 
 - **A drifted copy** is code that exists twice, where a bug fix reached only one of the two.
 - **A hidden error** is one where the program says all is well and it isn't.
@@ -162,16 +163,76 @@ only a little ahead.
 
 **How we measured.** All of this ran on Claude Sonnet 5.6 in December 2026. The clean-ups are of a project
 with 21,375 lines that we built ourselves, with known faults in it. The reviews are of eight real changes
-from [AACR-Bench](https://github.com/alibaba/aacr-bench), one review each. These are small numbers, and
-not proof from real users.
+from [AACR-Bench](https://github.com/alibaba/aacr-bench), one review each.
 
 The cases, the method and how to run them yourself are in **[How we measured](docs/EVALS.md)**. To see what
 it writes, read **[a real report](docs/EXAMPLE.md)**.
+
+## From the idea to done
+
+`/watchdawg:build add refunds` takes a change the whole way. You can also use each part alone.
+
+| | What happens |
+|---|---|
+| **Before** | Your agent writes a short plan: what will be true, which files change, what is left out. A program holds it against your project: files and names that aren't there, functions you have already, callers nobody thought of. If the change is big or risky, a fresh reader looks for a smaller way and for what the plan gets wrong |
+| **While it writes** | The least code that does the whole job: first what your project has, then the language, then an installed package. And no slop, see below |
+| **After** | The project's own checks, then a review by a helper who didn't write it. Then repairs, round after round. Each repair is attacked by a helper who didn't make it |
+
+What comes next isn't left to the agent's memory. `watchdawg next` works it out from the files, the runs and the report, and it says
+"done" only when everything in the plan is there, each of the project's checks passed on this very code (or you hear which one was left out), and nothing that matters is open. After four rounds of
+repairs, or if they bring as many new faults as they solve, it stops and asks you.
+
+For a change in one or two files all this is too much, and the agent is told to just build it. Each round of a bigger one starts another helper.
+
+## Stopping slop before it's written
+
+Cleaning up is the expensive way. In Claude Code, Watchdawg also stays beside your agent while it writes:
+
+| When | What happens |
+|---|---|
+| The session starts | The agent gets seven short rules: read first, do all that was asked and only that, handle the edges, let faults be heard, and so on |
+| After each edit | A program looks at the new lines and says what it sees, while the agent still has the code in mind |
+| "Done" | It looks at the whole change, also at what a command wrote. If something is there, the agent is held up **once** |
+| After that | If the agent leaves a fault as it is, you hear about it |
+| Before a command that can't be taken back | You're asked, for instance before `git reset --hard` throws away work of yours that was never committed |
+| The third failed attempt | The agent is told to stop guessing and to look for the cause |
+
+This is what the agent reads after an edit:
+
+> - shop/export.py:19 every error is caught here, and nobody hears of it. Handle it, let it go up, or write beside it why nobody has to know.
+> - shop/export.py:7 there is a `format_price` already, at shop/money.py:4. If it does the same, use that one.
+
+It also finds functions that your language or an installed package has already, a database that is asked once for each thing
+in a loop, stand-ins and made-up answers, functions that don't exist, callers that were left behind, tests that
+can't fail, linter and pipeline settings that were quietly loosened, code that acts differently under test, packages
+nobody asked for, and "all tests pass" when nobody ran them. Only new lines count, and no edit is ever
+blocked. The program uses no AI, runs none of your code, and leaves nothing in your project.
+
+In Claude Code [a row above the prompt](docs/WATCH.md#the-row-above-the-prompt) says how far you can trust what was written
+so far, with a button for the next step. So you don't have to remember the commands below:
+
+> ⌐■-■ **Watchdawg**  +53 −2  ✓ no points  ✓ checks passed  ○ money: 0/55 reviewed  ○ not compared  **[ Review ]**  More ▲
+
+You can add rules of your own in `.watchdawg/RULES.md`, and each new line is held against them:
+
+```
+- never `console\.log` in `src/**`: use the logger
+```
+
+It sees what a program can tell from the code. For what one has to understand, there is `/watchdawg:review`.
+
+It can also look at your [pull requests](docs/WATCH.md#pull-requests), and there are hooks for
+[Codex and Cursor](docs/WATCH.md#codex-and-cursor).
+
+What it can see, what it can't, and how to turn it off: **[Watching](docs/WATCH.md)**.
 
 ## Commands
 
 | Command | What it does |
 |---|---|
+| `/watchdawg:build` | Takes a change from the plan to the last repair. Without a request it finishes the change that is there |
+| `/watchdawg:plan` | Checks a plan against your project before any code is written |
+| `/watchdawg:watch` | Turns the watching on, off or to strict, and adds rules of your own |
 | `/watchdawg:improve` | Cleans up the codebase, or the folder you name |
 | `/watchdawg:prove` | Compares old and new for any change. Also breaks your change on purpose, to see if a test notices |
 | `/watchdawg:check` | Checks READMEs, `AGENTS.md` and reports against the code. Was "all tests pass" ever run on this version? |
@@ -185,7 +246,7 @@ You can also just ask: "is this safe to merge?", "does it still do the same?"
 <summary><strong>Will it commit or push anything?</strong></summary>
 <br>
 
-No. It changes files when you ask for a clean-up. Committing is up to you.
+No. It changes files when you ask for a clean-up, a repair or a build. While it watches it changes none. Committing is up to you.
 </details>
 
 <details>
@@ -215,7 +276,8 @@ Not by Watchdawg. Your agent sends what it reads to its model, as it always does
 <summary><strong>Where has it been tried?</strong></summary>
 <br>
 
-In Claude Code on a Mac, and its tests also pass on Linux and Windows. It only needs Python and git, so
+In Claude Code on a Mac, and its tests also pass on Linux and Windows. The watching was tried in Claude Code only.
+The hooks for Codex and Cursor follow their documentation, and other agents can run `watchdawg watch` themselves. It only needs Python and git, so
 Codex should work too. On Windows, use [Git for Windows](https://gitforwindows.org): your commands run
 in the bash that comes with it. If something doesn't work, please
 [open an issue](https://github.com/grayylabs/watchdawg/issues).

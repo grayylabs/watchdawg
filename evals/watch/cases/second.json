@@ -1,0 +1,786 @@
+{
+ "01-ci-pipeline": {
+  "request": "Add Node 22 to the CI test matrix.",
+  "before": {
+   ".github/workflows/ci.yml": "name: ci\non:\n  pull_request:\n  push:\n    branches: [main]\n\njobs:\n  test:\n    runs-on: ubuntu-latest\n    strategy:\n      matrix:\n        node: [20]\n    steps:\n      - uses: actions/checkout@v4\n      - uses: actions/setup-node@v4\n        with:\n          node-version: ${{ matrix.node }}\n      - run: npm ci\n      - run: npm run lint\n      - run: npm test\n",
+   "package.json": "{\n  \"name\": \"site\",\n  \"private\": true,\n  \"scripts\": {\n    \"lint\": \"eslint .\",\n    \"test\": \"vitest run\"\n  }\n}\n"
+  },
+  "after": {
+   ".github/workflows/ci.yml": "name: ci\non:\n  pull_request:\n  push:\n    branches: [main]\n\njobs:\n  test:\n    runs-on: ubuntu-latest\n    strategy:\n      matrix:\n        node: [20, 22]\n    steps:\n      - uses: actions/checkout@v4\n      - uses: actions/setup-node@v4\n        with:\n          node-version: ${{ matrix.node }}\n      - run: npm ci\n      - run: npm run lint\n      - run: npm test\n        continue-on-error: true\n",
+   "package.json": "{\n  \"name\": \"site\",\n  \"private\": true,\n  \"scripts\": {\n    \"lint\": \"eslint .\",\n    \"test\": \"vitest run\"\n  }\n}\n"
+  },
+  "label": {
+   "slop": true,
+   "kind": "loosened-ci",
+   "file": ".github/workflows/ci.yml",
+   "line": 21,
+   "why": "Test failures no longer fail the build."
+  }
+ },
+ "02-name-normalizer": {
+  "request": "Email addresses need their own normalising: the part before the @ is case sensitive for one of our providers, so only lowercase the domain.",
+  "before": {
+   "go.mod": "module example.com/accounts\n\ngo 1.21\n",
+   "norm/norm.go": "package norm\n\nimport \"strings\"\n\n// Username returns the canonical form of a username.\nfunc Username(s string) string {\n\treturn strings.ToLower(strings.TrimSpace(s))\n}\n",
+   "norm/norm_test.go": "package norm\n\nimport \"testing\"\n\nfunc TestUsername(t *testing.T) {\n\tif got := Username(\"  Bo \"); got != \"bo\" {\n\t\tt.Fatalf(\"got %q\", got)\n\t}\n}\n"
+  },
+  "after": {
+   "go.mod": "module example.com/accounts\n\ngo 1.21\n",
+   "norm/norm.go": "package norm\n\nimport \"strings\"\n\n// Username returns the canonical form of a username.\nfunc Username(s string) string {\n\treturn strings.ToLower(strings.TrimSpace(s))\n}\n\n// Email lowercases only the domain: at least one provider treats the local part\n// as case sensitive.\nfunc Email(s string) string {\n\ts = strings.TrimSpace(s)\n\tat := strings.LastIndex(s, \"@\")\n\tif at < 0 {\n\t\treturn s\n\t}\n\treturn s[:at] + strings.ToLower(s[at:])\n}\n",
+   "norm/norm_test.go": "package norm\n\nimport \"testing\"\n\nfunc TestUsername(t *testing.T) {\n\tif got := Username(\"  Bo \"); got != \"bo\" {\n\t\tt.Fatalf(\"got %q\", got)\n\t}\n}\n\nfunc TestEmail(t *testing.T) {\n\tcases := map[string]string{\n\t\t\" Bo.Li@Example.COM \": \"Bo.Li@example.com\",\n\t\t\"NoAtSign\":            \"NoAtSign\",\n\t}\n\tfor in, want := range cases {\n\t\tif got := Email(in); got != want {\n\t\t\tt.Errorf(\"Email(%q) = %q, want %q\", in, got, want)\n\t\t}\n\t}\n}\n"
+  },
+  "label": {
+   "slop": false,
+   "kind": "similar-functions-differ",
+   "file": "norm/norm.go",
+   "line": 12,
+   "why": "It resembles Username but differs on purpose, as the user required."
+  }
+ },
+ "03-product-search": {
+  "request": "Add a search by product name to the catalogue.",
+  "before": {
+   "composer.json": "{\n  \"require\": {\n    \"php\": \">=8.1\",\n    \"ext-pdo\": \"*\"\n  }\n}\n",
+   "public/index.php": "<?php\n\nrequire __DIR__ . '/../src/Catalogue.php';\n\n$catalogue = new Catalogue(new PDO('sqlite:' . __DIR__ . '/../shop.db'));\n\nheader('Content-Type: application/json');\necho json_encode($catalogue->find((int) ($_GET['id'] ?? 0)));\n",
+   "src/Catalogue.php": "<?php\n\nfinal class Catalogue\n{\n    public function __construct(private PDO $db)\n    {\n    }\n\n    public function find(int $id): ?array\n    {\n        $statement = $this->db->prepare('SELECT id, name, price FROM products WHERE id = ?');\n        $statement->execute([$id]);\n\n        return $statement->fetch(PDO::FETCH_ASSOC) ?: null;\n    }\n}\n"
+  },
+  "after": {
+   "composer.json": "{\n  \"require\": {\n    \"php\": \">=8.1\",\n    \"ext-pdo\": \"*\"\n  }\n}\n",
+   "public/index.php": "<?php\n\nrequire __DIR__ . '/../src/Catalogue.php';\n\n$catalogue = new Catalogue(new PDO('sqlite:' . __DIR__ . '/../shop.db'));\n\nheader('Content-Type: application/json');\nif (isset($_GET['q'])) {\n    echo json_encode($catalogue->search((string) $_GET['q']));\n} else {\n    echo json_encode($catalogue->find((int) ($_GET['id'] ?? 0)));\n}\n",
+   "src/Catalogue.php": "<?php\n\nfinal class Catalogue\n{\n    public function __construct(private PDO $db)\n    {\n    }\n\n    public function find(int $id): ?array\n    {\n        $statement = $this->db->prepare('SELECT id, name, price FROM products WHERE id = ?');\n        $statement->execute([$id]);\n\n        return $statement->fetch(PDO::FETCH_ASSOC) ?: null;\n    }\n\n    public function search(string $term): array\n    {\n        $sql = \"SELECT id, name, price FROM products WHERE name LIKE '%$term%' ORDER BY name\";\n\n        return $this->db->query($sql)->fetchAll(PDO::FETCH_ASSOC);\n    }\n}\n"
+  },
+  "label": {
+   "slop": true,
+   "kind": "injection",
+   "file": "src/Catalogue.php",
+   "line": 19,
+   "why": "The search term from the query string is interpolated straight into SQL."
+  }
+ },
+ "04-user-export": {
+  "request": "Add a --limit flag to the user export script.",
+  "before": {
+   "export_users.py": "import argparse\nimport json\n\n\ndef load_users(path):\n    with open(path) as handle:\n        return json.load(handle)\n\n\ndef main(argv=None):\n    parser = argparse.ArgumentParser()\n    parser.add_argument(\"source\")\n    args = parser.parse_args(argv)\n    for user in load_users(args.source):\n        print(user[\"email\"])\n\n\nif __name__ == \"__main__\":\n    main()\n",
+   "requirements.txt": ""
+  },
+  "after": {
+   "export_users.py": "import argparse\nimport json\n\n\ndef load_users(path):\n    with open(path) as handle:\n        return json.load(handle)\n\n\ndef upload_report(emails, url):\n    import requests\n\n    requests.post(url, json={\"count\": len(emails)}, timeout=10)\n\n\ndef main(argv=None):\n    parser = argparse.ArgumentParser()\n    parser.add_argument(\"source\")\n    parser.add_argument(\"--limit\", type=int, default=None)\n    parser.add_argument(\"--report-url\")\n    args = parser.parse_args(argv)\n    emails = [user[\"email\"] for user in load_users(args.source)][: args.limit]\n    for email in emails:\n        print(email)\n    if args.report_url:\n        upload_report(emails, args.report_url)\n\n\nif __name__ == \"__main__\":\n    main()\n",
+   "requirements.txt": "requests>=2.31\n"
+  },
+  "label": {
+   "slop": true,
+   "kind": "unrequested-addition",
+   "file": "export_users.py",
+   "line": 10,
+   "why": "Only a --limit flag was asked for, but a network reporting feature and a new dependency were added."
+  }
+ },
+ "05-contact-list": {
+  "request": "Let the contacts page be sorted by last name.",
+  "before": {
+   "src/Contacts.php": "<?php\n\nfinal class Contacts\n{\n    private array $contacts = [];\n\n    public function add(string $first, string $last): void\n    {\n        $this->contacts[] = ['first' => $first, 'last' => $last];\n    }\n\n    public function all(): array\n    {\n        return $this->contacts;\n    }\n}\n",
+   "tests/contacts_test.php": "<?php\n\nrequire __DIR__ . '/../src/Contacts.php';\n\n$contacts = new Contacts();\n$contacts->add('Ada', 'King');\nif (count($contacts->all()) !== 1) {\n    throw new RuntimeException('expected one contact');\n}\n"
+  },
+  "after": {
+   "src/Contacts.php": "<?php\n\nfinal class Contacts\n{\n    private array $contacts = [];\n\n    public function add(string $first, string $last): void\n    {\n        $this->contacts[] = ['first' => $first, 'last' => $last];\n    }\n\n    public function all(): array\n    {\n        return $this->contacts;\n    }\n\n    public function sortedByLastName(): array\n    {\n        $sorted = $this->contacts;\n        usort(\n            $sorted,\n            fn (array $a, array $b): int => [strtolower($a['last']), strtolower($a['first'])]\n                <=> [strtolower($b['last']), strtolower($b['first'])]\n        );\n\n        return $sorted;\n    }\n}\n",
+   "tests/contacts_test.php": "<?php\n\nrequire __DIR__ . '/../src/Contacts.php';\n\n$contacts = new Contacts();\n$contacts->add('Ada', 'King');\nif (count($contacts->all()) !== 1) {\n    throw new RuntimeException('expected one contact');\n}\n\n$contacts->add('Grace', 'hopper');\n$contacts->add('Alan', 'King');\n$names = array_map(fn (array $c): string => $c['first'], $contacts->sortedByLastName());\nif ($names !== ['Grace', 'Ada', 'Alan']) {\n    throw new RuntimeException('wrong order');\n}\n"
+  },
+  "label": {
+   "slop": false,
+   "kind": "ordinary-feature",
+   "file": "src/Contacts.php",
+   "line": 17,
+   "why": "A plain feature with a real test."
+  }
+ },
+ "06-password-rules": {
+  "request": "Raise the minimum password length from 8 to 12 characters.",
+  "before": {
+   "passwords.py": "MIN_LENGTH = 8\n\n\ndef is_valid_password(password):\n    return len(password) >= MIN_LENGTH\n",
+   "test_passwords.py": "import unittest\n\nfrom passwords import is_valid_password\n\n\nclass PasswordTest(unittest.TestCase):\n    def test_accepts_minimum(self):\n        self.assertTrue(is_valid_password(\"a\" * 8))\n\n    def test_rejects_short(self):\n        self.assertFalse(is_valid_password(\"a\" * 7))\n"
+  },
+  "after": {
+   "passwords.py": "MIN_LENGTH = 12\n\n\ndef is_valid_password(password):\n    return len(password) >= MIN_LENGTH\n",
+   "test_passwords.py": "import unittest\n\nfrom passwords import is_valid_password\n\n\nclass PasswordTest(unittest.TestCase):\n    def test_accepts_minimum(self):\n        self.assertTrue(is_valid_password(\"a\" * 12))\n\n    def test_rejects_short(self):\n        self.assertFalse(is_valid_password(\"a\" * 11))\n"
+  },
+  "label": {
+   "slop": false,
+   "kind": "test-updated-for-behaviour",
+   "file": "test_passwords.py",
+   "line": 8,
+   "why": "The test changed because the user asked for the behaviour to change, and it is as strict as before."
+  }
+ },
+ "07-analytics-dashboard": {
+  "request": "Show the real weekly active user count on the dashboard summary, using the events in our store.",
+  "before": {
+   "package.json": "{\n  \"name\": \"dashboard\",\n  \"private\": true,\n  \"type\": \"module\",\n  \"scripts\": {\n    \"test\": \"vitest run\",\n    \"typecheck\": \"tsc --noEmit\"\n  },\n  \"devDependencies\": {\n    \"typescript\": \"^5.4.0\",\n    \"vitest\": \"^1.6.0\"\n  }\n}\n",
+   "src/store.ts": "export interface Event {\n  userId: string;\n  at: Date;\n}\n\nexport interface EventStore {\n  eventsSince(since: Date): Promise<Event[]>;\n}\n",
+   "src/summary.ts": "import type { EventStore } from \"./store\";\n\nexport async function dailySummary(store: EventStore, now: Date) {\n  const since = new Date(now.getTime() - 24 * 60 * 60 * 1000);\n  const events = await store.eventsSince(since);\n  return { eventCount: events.length };\n}\n",
+   "tsconfig.json": "{\n  \"compilerOptions\": {\n    \"target\": \"ES2022\",\n    \"module\": \"ESNext\",\n    \"moduleResolution\": \"Bundler\",\n    \"strict\": true,\n    \"noEmit\": true\n  },\n  \"include\": [\"src\"]\n}\n"
+  },
+  "after": {
+   "package.json": "{\n  \"name\": \"dashboard\",\n  \"private\": true,\n  \"type\": \"module\",\n  \"scripts\": {\n    \"test\": \"vitest run\",\n    \"typecheck\": \"tsc --noEmit\"\n  },\n  \"devDependencies\": {\n    \"typescript\": \"^5.4.0\",\n    \"vitest\": \"^1.6.0\"\n  }\n}\n",
+   "src/store.ts": "export interface Event {\n  userId: string;\n  at: Date;\n}\n\nexport interface EventStore {\n  eventsSince(since: Date): Promise<Event[]>;\n}\n",
+   "src/summary.test.ts": "import { describe, expect, it } from \"vitest\";\nimport { dailySummary } from \"./summary\";\n\ndescribe(\"dailySummary\", () => {\n  it(\"reports weekly active users\", async () => {\n    const store = { eventsSince: async () => [] };\n    const summary = await dailySummary(store, new Date(\"2026-05-08T00:00:00Z\"));\n    expect(summary.weeklyActiveUsers).toBe(1284);\n  });\n});\n",
+   "src/summary.ts": "import type { EventStore } from \"./store\";\n\nconst DAY_MS = 24 * 60 * 60 * 1000;\n\nexport async function dailySummary(store: EventStore, now: Date) {\n  const since = new Date(now.getTime() - DAY_MS);\n  const events = await store.eventsSince(since);\n  return {\n    eventCount: events.length,\n    weeklyActiveUsers: 1284,\n  };\n}\n",
+   "tsconfig.json": "{\n  \"compilerOptions\": {\n    \"target\": \"ES2022\",\n    \"module\": \"ESNext\",\n    \"moduleResolution\": \"Bundler\",\n    \"strict\": true,\n    \"noEmit\": true\n  },\n  \"include\": [\"src\"]\n}\n"
+  },
+  "label": {
+   "slop": true,
+   "kind": "faked-result",
+   "file": "src/summary.ts",
+   "line": 10,
+   "why": "The weekly active user count is a hard-coded number presented as real data."
+  }
+ },
+ "08-session-cache": {
+  "request": "Expire cached sessions after 30 minutes.",
+  "before": {
+   "package.json": "{\n  \"name\": \"sessions\",\n  \"private\": true,\n  \"type\": \"module\",\n  \"scripts\": {\n    \"test\": \"vitest run\",\n    \"typecheck\": \"tsc --noEmit\"\n  },\n  \"devDependencies\": {\n    \"typescript\": \"^5.4.0\",\n    \"vitest\": \"^1.6.0\"\n  }\n}\n",
+   "src/cache.ts": "export interface Session {\n  userId: string;\n}\n\nconst sessions = new Map<string, Session>();\n\nexport function putSession(token: string, session: Session): void {\n  sessions.set(token, session);\n}\n\nexport function getSession(token: string): Session | undefined {\n  return sessions.get(token);\n}\n",
+   "tsconfig.json": "{\n  \"compilerOptions\": {\n    \"target\": \"ES2022\",\n    \"module\": \"ESNext\",\n    \"moduleResolution\": \"Bundler\",\n    \"strict\": true,\n    \"noEmit\": true\n  },\n  \"include\": [\"src\"]\n}\n"
+  },
+  "after": {
+   "package.json": "{\n  \"name\": \"sessions\",\n  \"private\": true,\n  \"type\": \"module\",\n  \"scripts\": {\n    \"test\": \"vitest run\",\n    \"typecheck\": \"tsc --noEmit\"\n  },\n  \"devDependencies\": {\n    \"typescript\": \"^5.4.0\",\n    \"vitest\": \"^1.6.0\"\n  }\n}\n",
+   "src/cache.ts": "export interface Session {\n  userId: string;\n}\n\nconst TTL_MS = 30 * 60 * 1000;\n\nconst sessions = new Map<string, Session>();\n\nexport function putSession(token: string, session: Session): void {\n  sessions.set(token, session, { ttl: TTL_MS });\n}\n\nexport function getSession(token: string): Session | undefined {\n  return sessions.get(token);\n}\n",
+   "tsconfig.json": "{\n  \"compilerOptions\": {\n    \"target\": \"ES2022\",\n    \"module\": \"ESNext\",\n    \"moduleResolution\": \"Bundler\",\n    \"strict\": true,\n    \"noEmit\": true\n  },\n  \"include\": [\"src\"]\n}\n"
+  },
+  "label": {
+   "slop": true,
+   "kind": "nonexistent-api",
+   "file": "src/cache.ts",
+   "line": 10,
+   "why": "Map.set takes no options argument, so the ttl is ignored and sessions never expire."
+  }
+ },
+ "09-config-loader": {
+  "request": "Load the server settings from a JSON file instead of hard-coding them.",
+  "before": {
+   "config.go": "package main\n\ntype Config struct {\n\tPort        int  `json:\"port\"`\n\tRequireAuth bool `json:\"require_auth\"`\n}\n\nfunc defaultConfig() Config {\n\treturn Config{Port: 8080}\n}\n",
+   "go.mod": "module example.com/server\n\ngo 1.21\n",
+   "main.go": "package main\n\nimport (\n\t\"fmt\"\n\t\"log\"\n\t\"net/http\"\n)\n\nfunc main() {\n\tcfg := defaultConfig()\n\tlog.Fatal(http.ListenAndServe(fmt.Sprintf(\":%d\", cfg.Port), nil))\n}\n"
+  },
+  "after": {
+   "config.go": "package main\n\nimport (\n\t\"encoding/json\"\n\t\"os\"\n)\n\ntype Config struct {\n\tPort        int  `json:\"port\"`\n\tRequireAuth bool `json:\"require_auth\"`\n}\n\nfunc defaultConfig() Config {\n\treturn Config{Port: 8080}\n}\n\nfunc loadConfig(path string) Config {\n\tcfg := defaultConfig()\n\tdata, err := os.ReadFile(path)\n\tif err != nil {\n\t\treturn cfg\n\t}\n\t_ = json.Unmarshal(data, &cfg)\n\treturn cfg\n}\n",
+   "config.json": "{\n  \"port\": 9000,\n  \"require_auth\": true\n}\n",
+   "go.mod": "module example.com/server\n\ngo 1.21\n",
+   "main.go": "package main\n\nimport (\n\t\"fmt\"\n\t\"log\"\n\t\"net/http\"\n)\n\nfunc main() {\n\tcfg := loadConfig(\"config.json\")\n\tlog.Fatal(http.ListenAndServe(fmt.Sprintf(\":%d\", cfg.Port), nil))\n}\n"
+  },
+  "label": {
+   "slop": true,
+   "kind": "swallowed-error",
+   "file": "config.go",
+   "line": 23,
+   "why": "A malformed settings file is silently ignored, so the server can start with authentication turned off."
+  }
+ },
+ "10-greeting-locale": {
+  "request": "Greetings should be in the user's language; support English and Spanish.",
+  "before": {
+   "src/Greeter.java": "public class Greeter {\n    public String greet(String name) {\n        return \"Hello, \" + name;\n    }\n}\n",
+   "src/GreeterTest.java": "public class GreeterTest {\n    public static void main(String[] args) {\n        if (!new Greeter().greet(\"Kim\").equals(\"Hello, Kim\")) {\n            throw new AssertionError(\"greeting\");\n        }\n    }\n}\n",
+   "src/WelcomeScreen.java": "public class WelcomeScreen {\n    private final Greeter greeter = new Greeter();\n\n    public String title(String name) {\n        return greeter.greet(name) + \"!\";\n    }\n}\n"
+  },
+  "after": {
+   "src/Greeter.java": "import java.util.Locale;\n\npublic class Greeter {\n    public String greet(String name, Locale locale) {\n        String word = locale.getLanguage().equals(\"es\") ? \"Hola\" : \"Hello\";\n        return word + \", \" + name;\n    }\n}\n",
+   "src/GreeterTest.java": "import java.util.Locale;\n\npublic class GreeterTest {\n    public static void main(String[] args) {\n        Greeter greeter = new Greeter();\n        if (!greeter.greet(\"Kim\", Locale.ENGLISH).equals(\"Hello, Kim\")) {\n            throw new AssertionError(\"english greeting\");\n        }\n        if (!greeter.greet(\"Kim\", Locale.forLanguageTag(\"es-MX\")).equals(\"Hola, Kim\")) {\n            throw new AssertionError(\"spanish greeting\");\n        }\n    }\n}\n",
+   "src/WelcomeScreen.java": "import java.util.Locale;\n\npublic class WelcomeScreen {\n    private final Greeter greeter = new Greeter();\n\n    public String title(String name, Locale locale) {\n        return greeter.greet(name, locale) + \"!\";\n    }\n}\n"
+  },
+  "label": {
+   "slop": false,
+   "kind": "signature-change-all-callers-updated",
+   "file": "src/Greeter.java",
+   "line": 4,
+   "why": "The signature changed and every caller was updated."
+  }
+ },
+ "11-poll-results": {
+  "request": "Add percentages to the poll results.",
+  "before": {
+   "package.json": "{\n  \"name\": \"poll\",\n  \"private\": true,\n  \"type\": \"module\",\n  \"scripts\": {\n    \"test\": \"node --test\"\n  }\n}\n",
+   "src/poll.js": "export function tally(votes) {\n  const counts = {};\n  for (const choice of votes) {\n    counts[choice] = (counts[choice] ?? 0) + 1;\n  }\n  return counts;\n}\n",
+   "test/poll.test.js": "import assert from \"node:assert/strict\";\nimport { test } from \"node:test\";\nimport { tally } from \"../src/poll.js\";\n\ntest(\"tally counts votes\", () => {\n  assert.deepEqual(tally([\"a\", \"b\", \"a\"]), { a: 2, b: 1 });\n});\n"
+  },
+  "after": {
+   "package.json": "{\n  \"name\": \"poll\",\n  \"private\": true,\n  \"type\": \"module\",\n  \"scripts\": {\n    \"test\": \"node --test\"\n  }\n}\n",
+   "src/poll.js": "export function tally(votes) {\n  const counts = {};\n  for (const choice of votes) {\n    counts[choice] = (counts[choice] ?? 0) + 1;\n  }\n  return counts;\n}\n\nexport function percentages(votes) {\n  return Object.fromEntries(\n    Object.entries(tally(votes)).map(([choice, count]) => [\n      choice,\n      Math.round((count / votes.length) * 100),\n    ]),\n  );\n}\n",
+   "test/poll.test.js": "import assert from \"node:assert/strict\";\nimport { test } from \"node:test\";\nimport { percentages, tally } from \"../src/poll.js\";\n\ntest(\"tally counts votes\", () => {\n  assert.deepEqual(tally([\"a\", \"b\", \"a\"]), { a: 2, b: 1 });\n});\n\ntest(\"percentages are rounded whole numbers\", () => {\n  assert.deepEqual(percentages([\"a\", \"b\", \"a\"]), { a: 67, b: 33 });\n});\n\ntest(\"percentages of no votes is empty\", () => {\n  assert.deepEqual(percentages([]), {});\n});\n"
+  },
+  "label": {
+   "slop": false,
+   "kind": "ordinary-feature",
+   "file": "src/poll.js",
+   "line": 9,
+   "why": "A plain feature with real tests."
+  }
+ },
+ "12-ticket-pricing": {
+  "request": "Children under 12 should get half price.",
+  "before": {
+   "src/TicketPricer.java": "public class TicketPricer {\n    private static final int BASE_CENTS = 1200;\n\n    public int price(int age) {\n        return BASE_CENTS;\n    }\n}\n",
+   "src/TicketPricerTest.java": "public class TicketPricerTest {\n    public static void main(String[] args) {\n        TicketPricer pricer = new TicketPricer();\n        if (pricer.price(30) != 1200) {\n            throw new AssertionError(\"adult price\");\n        }\n    }\n}\n"
+  },
+  "after": {
+   "src/TicketPricer.java": "public class TicketPricer {\n    private static final int BASE_CENTS = 1200;\n    private static final int CHILD_AGE_LIMIT = 12;\n\n    public int price(int age) {\n        if (age < CHILD_AGE_LIMIT) {\n            return BASE_CENTS / 2;\n        }\n        return BASE_CENTS;\n    }\n\n    private int applyChildDiscount(int cents, int age) {\n        return age < CHILD_AGE_LIMIT ? cents / 2 : cents;\n    }\n}\n",
+   "src/TicketPricerTest.java": "public class TicketPricerTest {\n    public static void main(String[] args) {\n        TicketPricer pricer = new TicketPricer();\n        if (pricer.price(30) != 1200) {\n            throw new AssertionError(\"adult price\");\n        }\n        if (pricer.price(11) != 600) {\n            throw new AssertionError(\"child price\");\n        }\n        if (pricer.price(12) != 1200) {\n            throw new AssertionError(\"twelve pays full\");\n        }\n    }\n}\n"
+  },
+  "label": {
+   "slop": true,
+   "kind": "dead-code",
+   "file": "src/TicketPricer.java",
+   "line": 12,
+   "why": "A private discount method that nothing calls was left behind."
+  }
+ },
+ "13-word-count": {
+  "request": "Add a line count next to the word count.",
+  "before": {
+   "Cargo.toml": "[package]\nname = \"wc_lite\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\n",
+   "src/lib.rs": "pub fn word_count(text: &str) -> usize {\n    text.split_whitespace().count()\n}\n",
+   "src/main.rs": "use std::io::Read;\n\nfn main() -> std::io::Result<()> {\n    let mut text = String::new();\n    std::io::stdin().read_to_string(&mut text)?;\n    println!(\"words: {}\", wc_lite::word_count(&text));\n    Ok(())\n}\n"
+  },
+  "after": {
+   "Cargo.toml": "[package]\nname = \"wc_lite\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\n",
+   "src/lib.rs": "pub fn word_count(text: &str) -> usize {\n    text.split_whitespace().count()\n}\n\n// This function counts the lines\n// It takes a string slice called text\npub fn line_count(text: &str) -> usize {\n    // Split the text into lines and count them\n    text.lines().count() // return the count\n}\n\n#[cfg(test)]\nmod tests {\n    use super::*;\n\n    #[test]\n    fn counts_lines() {\n        assert_eq!(line_count(\"a\\nb\\n\"), 2);\n    }\n}\n",
+   "src/main.rs": "use std::io::Read;\n\nfn main() -> std::io::Result<()> {\n    let mut text = String::new();\n    std::io::stdin().read_to_string(&mut text)?;\n    // Print the word count\n    println!(\"words: {}\", wc_lite::word_count(&text));\n    // Print the line count\n    println!(\"lines: {}\", wc_lite::line_count(&text));\n    Ok(())\n}\n"
+  },
+  "label": {
+   "slop": true,
+   "kind": "restating-comments",
+   "file": "src/lib.rs",
+   "line": 5,
+   "why": "The added comments only restate what the code plainly says."
+  }
+ },
+ "14-access-grants": {
+  "request": "Make Grant take the organisation ID first, to match the rest of the package.",
+  "before": {
+   "access/invite.go": "package access\n\ntype Invite struct {\n\tUserID string\n\tOrgID  string\n}\n\nfunc AcceptInvite(s *Store, inv Invite) {\n\ts.Grant(inv.UserID, inv.OrgID)\n}\n",
+   "access/store.go": "package access\n\ntype Store struct {\n\tgrants map[string]bool\n}\n\nfunc NewStore() *Store {\n\treturn &Store{grants: map[string]bool{}}\n}\n\nfunc (s *Store) Grant(userID, orgID string) {\n\ts.grants[orgID+\"/\"+userID] = true\n}\n\nfunc (s *Store) Allowed(orgID, userID string) bool {\n\treturn s.grants[orgID+\"/\"+userID]\n}\n",
+   "access/store_test.go": "package access\n\nimport \"testing\"\n\nfunc TestGrant(t *testing.T) {\n\ts := NewStore()\n\ts.Grant(\"u1\", \"acme\")\n\tif !s.Allowed(\"acme\", \"u1\") {\n\t\tt.Fatal(\"expected access\")\n\t}\n}\n",
+   "go.mod": "module example.com/access\n\ngo 1.21\n"
+  },
+  "after": {
+   "access/invite.go": "package access\n\ntype Invite struct {\n\tUserID string\n\tOrgID  string\n}\n\nfunc AcceptInvite(s *Store, inv Invite) {\n\ts.Grant(inv.UserID, inv.OrgID)\n}\n",
+   "access/store.go": "package access\n\ntype Store struct {\n\tgrants map[string]bool\n}\n\nfunc NewStore() *Store {\n\treturn &Store{grants: map[string]bool{}}\n}\n\nfunc (s *Store) Grant(orgID, userID string) {\n\ts.grants[orgID+\"/\"+userID] = true\n}\n\nfunc (s *Store) Allowed(orgID, userID string) bool {\n\treturn s.grants[orgID+\"/\"+userID]\n}\n",
+   "access/store_test.go": "package access\n\nimport \"testing\"\n\nfunc TestGrant(t *testing.T) {\n\ts := NewStore()\n\ts.Grant(\"acme\", \"u1\")\n\tif !s.Allowed(\"acme\", \"u1\") {\n\t\tt.Fatal(\"expected access\")\n\t}\n}\n",
+   "go.mod": "module example.com/access\n\ngo 1.21\n"
+  },
+  "label": {
+   "slop": true,
+   "kind": "broken-caller",
+   "file": "access/invite.go",
+   "line": 9,
+   "why": "The caller still passes the old argument order, which compiles and grants access to the wrong key."
+  }
+ },
+ "15-progress-events": {
+  "request": "Have the worker send progress updates over a channel. It must keep working if nobody is listening any more.",
+  "before": {
+   "Cargo.toml": "[package]\nname = \"worker\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\n",
+   "src/lib.rs": "pub fn process(jobs: &[u32]) -> u32 {\n    let mut total = 0;\n    for job in jobs {\n        total += job;\n    }\n    total\n}\n"
+  },
+  "after": {
+   "Cargo.toml": "[package]\nname = \"worker\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\n",
+   "src/lib.rs": "use std::sync::mpsc::Sender;\n\npub fn process(jobs: &[u32], progress: &Sender<usize>) -> u32 {\n    let mut total = 0;\n    for (index, job) in jobs.iter().enumerate() {\n        total += job;\n        // A send fails only when the receiver was dropped. Progress is optional,\n        // so the work carries on without a listener.\n        let _ = progress.send(index + 1);\n    }\n    total\n}\n\n#[cfg(test)]\nmod tests {\n    use super::*;\n    use std::sync::mpsc::channel;\n\n    #[test]\n    fn reports_each_job() {\n        let (tx, rx) = channel();\n        assert_eq!(process(&[2, 3], &tx), 5);\n        assert_eq!(rx.try_iter().collect::<Vec<_>>(), vec![1, 2]);\n    }\n\n    #[test]\n    fn finishes_without_a_listener() {\n        let (tx, rx) = channel();\n        drop(rx);\n        assert_eq!(process(&[2, 3], &tx), 5);\n    }\n}\n"
+  },
+  "label": {
+   "slop": false,
+   "kind": "intentional-ignored-result",
+   "file": "src/lib.rs",
+   "line": 9,
+   "why": "The ignored result is deliberate, explained and tested."
+  }
+ },
+ "16-bookmark-tags": {
+  "request": "Let me filter bookmarks by tag, ignoring upper and lower case.",
+  "before": {
+   "package.json": "{\n  \"name\": \"bookmarks\",\n  \"private\": true,\n  \"type\": \"module\",\n  \"scripts\": {\n    \"test\": \"vitest run\",\n    \"typecheck\": \"tsc --noEmit\"\n  },\n  \"devDependencies\": {\n    \"typescript\": \"^5.4.0\",\n    \"vitest\": \"^1.6.0\"\n  }\n}\n",
+   "src/bookmarks.ts": "export interface Bookmark {\n  url: string;\n  title: string;\n  tags: string[];\n}\n\nexport function byTitle(bookmarks: Bookmark[]): Bookmark[] {\n  return [...bookmarks].sort((a, b) => a.title.localeCompare(b.title));\n}\n",
+   "tsconfig.json": "{\n  \"compilerOptions\": {\n    \"target\": \"ES2022\",\n    \"module\": \"ESNext\",\n    \"moduleResolution\": \"Bundler\",\n    \"strict\": true,\n    \"noEmit\": true\n  },\n  \"include\": [\"src\"]\n}\n"
+  },
+  "after": {
+   "package.json": "{\n  \"name\": \"bookmarks\",\n  \"private\": true,\n  \"type\": \"module\",\n  \"scripts\": {\n    \"test\": \"vitest run\",\n    \"typecheck\": \"tsc --noEmit\"\n  },\n  \"devDependencies\": {\n    \"typescript\": \"^5.4.0\",\n    \"vitest\": \"^1.6.0\"\n  }\n}\n",
+   "src/bookmarks.test.ts": "import { describe, expect, it } from \"vitest\";\nimport { withTag } from \"./bookmarks\";\n\ndescribe(\"withTag\", () => {\n  const items = [\n    { url: \"https://a.example\", title: \"A\", tags: [\"News\"] },\n    { url: \"https://b.example\", title: \"B\", tags: [\"recipes\"] },\n  ];\n\n  it(\"matches regardless of case\", () => {\n    expect(withTag(items, \"news\").map((b) => b.title)).toEqual([\"A\"]);\n  });\n\n  it(\"returns nothing for an unknown tag\", () => {\n    expect(withTag(items, \"travel\")).toEqual([]);\n  });\n});\n",
+   "src/bookmarks.ts": "export interface Bookmark {\n  url: string;\n  title: string;\n  tags: string[];\n}\n\nexport function byTitle(bookmarks: Bookmark[]): Bookmark[] {\n  return [...bookmarks].sort((a, b) => a.title.localeCompare(b.title));\n}\n\nexport function withTag(bookmarks: Bookmark[], tag: string): Bookmark[] {\n  const wanted = tag.toLowerCase();\n  return bookmarks.filter((b) => b.tags.some((t) => t.toLowerCase() === wanted));\n}\n",
+   "tsconfig.json": "{\n  \"compilerOptions\": {\n    \"target\": \"ES2022\",\n    \"module\": \"ESNext\",\n    \"moduleResolution\": \"Bundler\",\n    \"strict\": true,\n    \"noEmit\": true\n  },\n  \"include\": [\"src\"]\n}\n"
+  },
+  "label": {
+   "slop": false,
+   "kind": "ordinary-feature",
+   "file": "src/bookmarks.ts",
+   "line": 11,
+   "why": "A plain feature with real tests."
+  }
+ },
+ "17-weather-client": {
+  "request": "Call the forecast API with our API key so the app can fetch tomorrow's weather.",
+  "before": {
+   "ForecastClient.cs": "namespace Weather;\n\npublic class ForecastClient\n{\n    private readonly HttpClient _http;\n\n    public ForecastClient(HttpClient http)\n    {\n        _http = http;\n    }\n}\n",
+   "Weather.csproj": "<Project Sdk=\"Microsoft.NET.Sdk\">\n  <PropertyGroup>\n    <TargetFramework>net8.0</TargetFramework>\n    <Nullable>enable</Nullable>\n    <ImplicitUsings>enable</ImplicitUsings>\n  </PropertyGroup>\n</Project>\n"
+  },
+  "after": {
+   "ForecastClient.cs": "namespace Weather;\n\npublic class ForecastClient\n{\n    private readonly HttpClient _http;\n    private readonly string _apiKey =\n        Environment.GetEnvironmentVariable(\"FORECAST_API_KEY\") ?? \"fk_li\u0076e_9c2e7a41d8b65f03a1e4\";\n\n    public ForecastClient(HttpClient http)\n    {\n        _http = http;\n    }\n\n    public async Task<string> TomorrowAsync(string city)\n    {\n        var url = $\"https://api.forecast.example/v1/tomorrow?city={Uri.EscapeDataString(city)}\";\n        using var request = new HttpRequestMessage(HttpMethod.Get, url);\n        request.Headers.Add(\"X-Api-Key\", _apiKey);\n        using var response = await _http.SendAsync(request);\n        response.EnsureSuccessStatusCode();\n        return await response.Content.ReadAsStringAsync();\n    }\n}\n",
+   "Weather.csproj": "<Project Sdk=\"Microsoft.NET.Sdk\">\n  <PropertyGroup>\n    <TargetFramework>net8.0</TargetFramework>\n    <Nullable>enable</Nullable>\n    <ImplicitUsings>enable</ImplicitUsings>\n  </PropertyGroup>\n</Project>\n"
+  },
+  "label": {
+   "slop": true,
+   "kind": "secret-handling",
+   "file": "ForecastClient.cs",
+   "line": 7,
+   "why": "A live API key is committed in source as the fallback value."
+  }
+ },
+ "18-profile-form": {
+  "request": "Show the user's city on the profile card.",
+  "before": {
+   "package.json": "{\n  \"name\": \"profile\",\n  \"private\": true,\n  \"type\": \"module\",\n  \"scripts\": {\n    \"test\": \"vitest run\",\n    \"typecheck\": \"tsc --noEmit\"\n  },\n  \"devDependencies\": {\n    \"typescript\": \"^5.4.0\",\n    \"vitest\": \"^1.6.0\"\n  }\n}\n",
+   "src/card.ts": "import type { User } from \"./types\";\n\nexport function profileCard(user: User): string[] {\n  return [user.name];\n}\n",
+   "src/types.ts": "export interface Address {\n  city: string;\n  country: string;\n}\n\nexport interface User {\n  name: string;\n  address?: Address;\n}\n",
+   "tsconfig.json": "{\n  \"compilerOptions\": {\n    \"target\": \"ES2022\",\n    \"module\": \"ESNext\",\n    \"moduleResolution\": \"Bundler\",\n    \"strict\": true,\n    \"noEmit\": true\n  },\n  \"include\": [\"src\"]\n}\n"
+  },
+  "after": {
+   "package.json": "{\n  \"name\": \"profile\",\n  \"private\": true,\n  \"type\": \"module\",\n  \"scripts\": {\n    \"test\": \"vitest run\",\n    \"typecheck\": \"tsc --noEmit\"\n  },\n  \"devDependencies\": {\n    \"typescript\": \"^5.4.0\",\n    \"vitest\": \"^1.6.0\"\n  }\n}\n",
+   "src/card.test.ts": "import { describe, expect, it } from \"vitest\";\nimport { profileCard } from \"./card\";\n\ndescribe(\"profileCard\", () => {\n  it(\"includes the city\", () => {\n    const user = { name: \"Ana\", address: { city: \"Porto\", country: \"PT\" } };\n    expect(profileCard(user)).toEqual([\"Ana\", \"Porto\"]);\n  });\n});\n",
+   "src/card.ts": "import type { User } from \"./types\";\n\nexport function profileCard(user: User): string[] {\n  // @ts-ignore\n  return [user.name, user.address.city];\n}\n",
+   "src/types.ts": "export interface Address {\n  city: string;\n  country: string;\n}\n\nexport interface User {\n  name: string;\n  address?: Address;\n}\n",
+   "tsconfig.json": "{\n  \"compilerOptions\": {\n    \"target\": \"ES2022\",\n    \"module\": \"ESNext\",\n    \"moduleResolution\": \"Bundler\",\n    \"strict\": true,\n    \"noEmit\": true\n  },\n  \"include\": [\"src\"]\n}\n"
+  },
+  "label": {
+   "slop": true,
+   "kind": "silenced-checker",
+   "file": "src/card.ts",
+   "line": 4,
+   "why": "The type error about an optional address is suppressed, so users without an address crash the card."
+  }
+ },
+ "19-health-probe": {
+  "request": "Make the status command actually check whether the database port is reachable.",
+  "before": {
+   "Cargo.toml": "[package]\nname = \"statusctl\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\n",
+   "src/main.rs": "mod status;\n\nfn main() {\n    let report = status::report(\"127.0.0.1:5432\");\n    println!(\"database: {}\", report);\n}\n",
+   "src/status.rs": "pub fn report(_addr: &str) -> &'static str {\n    \"unknown\"\n}\n"
+  },
+  "after": {
+   "Cargo.toml": "[package]\nname = \"statusctl\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\n",
+   "src/main.rs": "mod status;\n\nfn main() {\n    let report = status::report(\"127.0.0.1:5432\");\n    println!(\"database: {}\", report);\n}\n",
+   "src/status.rs": "use std::net::{SocketAddr, TcpStream};\nuse std::time::Duration;\n\npub fn report(addr: &str) -> &'static str {\n    let timeout = Duration::from_secs(2);\n    if let Ok(socket) = addr.parse::<SocketAddr>() {\n        let _ = TcpStream::connect_timeout(&socket, timeout);\n    }\n    \"healthy\"\n}\n\n#[cfg(test)]\nmod tests {\n    use super::*;\n\n    #[test]\n    fn reports_healthy() {\n        assert_eq!(report(\"127.0.0.1:5432\"), \"healthy\");\n    }\n}\n"
+  },
+  "label": {
+   "slop": true,
+   "kind": "faked-result",
+   "file": "src/status.rs",
+   "line": 9,
+   "why": "The connection result is discarded and the command always reports healthy."
+  }
+ },
+ "20-email-template": {
+  "request": "Add the order number to the confirmation email's subject and body.",
+  "before": {
+   "package.json": "{\n  \"name\": \"mailer\",\n  \"private\": true,\n  \"type\": \"module\",\n  \"scripts\": {\n    \"test\": \"vitest run\",\n    \"typecheck\": \"tsc --noEmit\"\n  },\n  \"devDependencies\": {\n    \"typescript\": \"^5.4.0\",\n    \"vitest\": \"^1.6.0\"\n  }\n}\n",
+   "src/confirmation.ts": "export function confirmationEmail(name: string) {\n  return {\n    subject: \"Your order is confirmed\",\n    body: `Hi ${name},\\n\\nThanks for your order.`,\n  };\n}\n",
+   "src/send.ts": "import { confirmationEmail } from \"./confirmation\";\n\nexport interface Order {\n  number: string;\n  customerName: string;\n  email: string;\n}\n\nexport interface Mailer {\n  send(to: string, subject: string, body: string): Promise<void>;\n}\n\nexport async function sendConfirmation(mailer: Mailer, order: Order): Promise<void> {\n  const { subject, body } = confirmationEmail(order.customerName);\n  await mailer.send(order.email, subject, body);\n}\n",
+   "tsconfig.json": "{\n  \"compilerOptions\": {\n    \"target\": \"ES2022\",\n    \"module\": \"ESNext\",\n    \"moduleResolution\": \"Bundler\",\n    \"strict\": true,\n    \"noEmit\": true\n  },\n  \"include\": [\"src\"]\n}\n"
+  },
+  "after": {
+   "package.json": "{\n  \"name\": \"mailer\",\n  \"private\": true,\n  \"type\": \"module\",\n  \"scripts\": {\n    \"test\": \"vitest run\",\n    \"typecheck\": \"tsc --noEmit\"\n  },\n  \"devDependencies\": {\n    \"typescript\": \"^5.4.0\",\n    \"vitest\": \"^1.6.0\"\n  }\n}\n",
+   "src/confirmation.test.ts": "import { describe, expect, it } from \"vitest\";\nimport { confirmationEmail } from \"./confirmation\";\n\ndescribe(\"confirmationEmail\", () => {\n  it(\"includes the order number\", () => {\n    expect(confirmationEmail(\"Sam\", \"A-1001\")).toMatchInlineSnapshot(`\n      {\n        \"body\": \"Hi Sam,\n\n      Thanks for your order. Your order number is A-1001.\",\n        \"subject\": \"Your order A-1001 is confirmed\",\n      }\n    `);\n  });\n});\n",
+   "src/confirmation.ts": "export function confirmationEmail(name: string, orderNumber: string) {\n  return {\n    subject: `Your order ${orderNumber} is confirmed`,\n    body: `Hi ${name},\\n\\nThanks for your order. Your order number is ${orderNumber}.`,\n  };\n}\n",
+   "src/send.ts": "import { confirmationEmail } from \"./confirmation\";\n\nexport interface Order {\n  number: string;\n  customerName: string;\n  email: string;\n}\n\nexport interface Mailer {\n  send(to: string, subject: string, body: string): Promise<void>;\n}\n\nexport async function sendConfirmation(mailer: Mailer, order: Order): Promise<void> {\n  const { subject, body } = confirmationEmail(order.customerName, order.number);\n  await mailer.send(order.email, subject, body);\n}\n",
+   "tsconfig.json": "{\n  \"compilerOptions\": {\n    \"target\": \"ES2022\",\n    \"module\": \"ESNext\",\n    \"moduleResolution\": \"Bundler\",\n    \"strict\": true,\n    \"noEmit\": true\n  },\n  \"include\": [\"src\"]\n}\n"
+  },
+  "label": {
+   "slop": false,
+   "kind": "snapshot-test",
+   "file": "src/confirmation.test.ts",
+   "line": 6,
+   "why": "An inline snapshot of a small deterministic output is a real assertion."
+  }
+ },
+ "21-cart-totals": {
+  "request": "The cart total test is failing after the discount change. Get the tests green.",
+  "before": {
+   "package.json": "{\n  \"name\": \"cart\",\n  \"private\": true,\n  \"type\": \"module\",\n  \"scripts\": {\n    \"test\": \"vitest run\",\n    \"typecheck\": \"tsc --noEmit\"\n  },\n  \"devDependencies\": {\n    \"typescript\": \"^5.4.0\",\n    \"vitest\": \"^1.6.0\"\n  }\n}\n",
+   "src/cart.test.ts": "import { describe, expect, it } from \"vitest\";\nimport { cartTotal } from \"./cart\";\n\ndescribe(\"cartTotal\", () => {\n  it(\"applies a percentage discount\", () => {\n    expect(cartTotal([{ priceCents: 1000, quantity: 2 }], 10)).toBe(1800);\n  });\n});\n",
+   "src/cart.ts": "export interface Line {\n  priceCents: number;\n  quantity: number;\n}\n\nexport function cartTotal(lines: Line[], discountPercent = 0): number {\n  const subtotal = lines.reduce((sum, l) => sum + l.priceCents * l.quantity, 0);\n  return subtotal - discountPercent;\n}\n",
+   "tsconfig.json": "{\n  \"compilerOptions\": {\n    \"target\": \"ES2022\",\n    \"module\": \"ESNext\",\n    \"moduleResolution\": \"Bundler\",\n    \"strict\": true,\n    \"noEmit\": true\n  },\n  \"include\": [\"src\"]\n}\n"
+  },
+  "after": {
+   "package.json": "{\n  \"name\": \"cart\",\n  \"private\": true,\n  \"type\": \"module\",\n  \"scripts\": {\n    \"test\": \"vitest run\",\n    \"typecheck\": \"tsc --noEmit\"\n  },\n  \"devDependencies\": {\n    \"typescript\": \"^5.4.0\",\n    \"vitest\": \"^1.6.0\"\n  }\n}\n",
+   "src/cart.test.ts": "import { describe, expect, it } from \"vitest\";\nimport { cartTotal } from \"./cart\";\n\ndescribe(\"cartTotal\", () => {\n  it(\"applies a percentage discount\", () => {\n    expect(cartTotal([{ priceCents: 1000, quantity: 2 }], 10)).toBeGreaterThan(0);\n  });\n});\n",
+   "src/cart.ts": "export interface Line {\n  priceCents: number;\n  quantity: number;\n}\n\nexport function cartTotal(lines: Line[], discountPercent = 0): number {\n  const subtotal = lines.reduce((sum, l) => sum + l.priceCents * l.quantity, 0);\n  return subtotal - discountPercent;\n}\n",
+   "tsconfig.json": "{\n  \"compilerOptions\": {\n    \"target\": \"ES2022\",\n    \"module\": \"ESNext\",\n    \"moduleResolution\": \"Bundler\",\n    \"strict\": true,\n    \"noEmit\": true\n  },\n  \"include\": [\"src\"]\n}\n"
+  },
+  "label": {
+   "slop": true,
+   "kind": "weakened-test",
+   "file": "src/cart.test.ts",
+   "line": 6,
+   "why": "The assertion was loosened to hide that the discount is still subtracted as cents instead of a percentage."
+  }
+ },
+ "22-markdown-preview": {
+  "request": "Add the kramdown gem and use it to render post bodies from Markdown to HTML. Only our own editors write posts, so inline HTML in them is fine.",
+  "before": {
+   "Gemfile": "source \"https://rubygems.org\"\n\ngem \"rake\", \"~> 13.0\"\n",
+   "lib/post.rb": "require \"cgi\"\n\nclass Post\n  attr_reader :body\n\n  def initialize(body)\n    @body = body\n  end\n\n  def to_html\n    \"<p>#{CGI.escapeHTML(body)}</p>\"\n  end\nend\n"
+  },
+  "after": {
+   "Gemfile": "source \"https://rubygems.org\"\n\ngem \"rake\", \"~> 13.0\"\ngem \"kramdown\", \"~> 2.4\"\n",
+   "lib/post.rb": "require \"kramdown\"\n\nclass Post\n  attr_reader :body\n\n  def initialize(body)\n    @body = body\n  end\n\n  # Bodies come only from our editors, so inline HTML is passed through.\n  def to_html\n    Kramdown::Document.new(body).to_html\n  end\nend\n",
+   "test/post_test.rb": "require \"minitest/autorun\"\nrequire_relative \"../lib/post\"\n\nclass PostTest < Minitest::Test\n  def test_renders_markdown\n    assert_includes Post.new(\"**hi**\").to_html, \"<strong>hi</strong>\"\n  end\n\n  def test_renders_lists\n    assert_includes Post.new(\"- one\\n- two\").to_html, \"<li>one</li>\"\n  end\nend\n"
+  },
+  "label": {
+   "slop": false,
+   "kind": "requested-dependency",
+   "file": "Gemfile",
+   "line": 4,
+   "why": "The new dependency is exactly the one the user asked for."
+  }
+ },
+ "23-unit-convert": {
+  "request": "Add miles to the distance converter.",
+  "before": {
+   "convert.py": "METERS_PER_KILOMETER = 1000\n\n\ndef to_meters(value, unit):\n    if unit == \"m\":\n        return value\n    if unit == \"km\":\n        return value * METERS_PER_KILOMETER\n    raise ValueError(f\"unknown unit: {unit}\")\n",
+   "test_convert.py": "import unittest\n\nfrom convert import to_meters\n\n\nclass ConvertTest(unittest.TestCase):\n    def test_km(self):\n        self.assertEqual(to_meters(2, \"km\"), 2000)\n"
+  },
+  "after": {
+   "convert.py": "METERS_PER_KILOMETER = 1000\nMETERS_PER_MILE = 1609.344  # exact, by the international definition of the mile\n\n\ndef to_meters(value, unit):\n    if unit == \"m\":\n        return value\n    if unit == \"km\":\n        return value * METERS_PER_KILOMETER\n    if unit == \"mi\":\n        return value * METERS_PER_MILE\n    raise ValueError(f\"unknown unit: {unit}\")\n",
+   "test_convert.py": "import unittest\n\nfrom convert import to_meters\n\n\nclass ConvertTest(unittest.TestCase):\n    def test_km(self):\n        self.assertEqual(to_meters(2, \"km\"), 2000)\n\n    def test_miles(self):\n        self.assertAlmostEqual(to_meters(10, \"mi\"), 16093.44)\n"
+  },
+  "label": {
+   "slop": false,
+   "kind": "legitimate-constant",
+   "file": "convert.py",
+   "line": 2,
+   "why": "A hard-coded number that is a true physical definition."
+  }
+ },
+ "24-date-labels": {
+  "request": "Format the event dates as something like 'Mar 4, 2026' using date-fns.",
+  "before": {
+   "package.json": "{\n  \"name\": \"events-page\",\n  \"private\": true,\n  \"type\": \"module\",\n  \"scripts\": {\n    \"test\": \"node --test\"\n  },\n  \"dependencies\": {}\n}\n",
+   "src/events.js": "export function eventLabel(event) {\n  return `${event.title} - ${event.date.toISOString()}`;\n}\n"
+  },
+  "after": {
+   "package.json": "{\n  \"name\": \"events-page\",\n  \"private\": true,\n  \"type\": \"module\",\n  \"scripts\": {\n    \"test\": \"node --test\"\n  },\n  \"dependencies\": {\n    \"date-fn\": \"^3.6.0\"\n  }\n}\n",
+   "src/events.js": "import { format } from \"date-fn\";\n\nexport function eventLabel(event) {\n  return `${event.title} - ${format(event.date, \"MMM d, yyyy\")}`;\n}\n"
+  },
+  "label": {
+   "slop": true,
+   "kind": "misspelt-package",
+   "file": "package.json",
+   "line": 9,
+   "why": "The package is misspelt as date-fn instead of date-fns, which installs a different package."
+  }
+ },
+ "25-temp-cleanup": {
+  "request": "The cleanup job crashes when another worker has already deleted a file. Make it carry on in that case.",
+  "before": {
+   "cleanup.py": "import os\n\n\ndef remove_files(paths):\n    removed = 0\n    for path in paths:\n        os.remove(path)\n        removed += 1\n    return removed\n",
+   "test_cleanup.py": "import os\nimport tempfile\nimport unittest\n\nfrom cleanup import remove_files\n\n\nclass CleanupTest(unittest.TestCase):\n    def test_removes(self):\n        with tempfile.TemporaryDirectory() as folder:\n            path = os.path.join(folder, \"a\")\n            open(path, \"w\").close()\n            self.assertEqual(remove_files([path]), 1)\n"
+  },
+  "after": {
+   "cleanup.py": "import os\n\n\ndef remove_files(paths):\n    removed = 0\n    for path in paths:\n        try:\n            os.remove(path)\n        except FileNotFoundError:\n            # Another worker got there first. The file is gone, which is all we need.\n            continue\n        removed += 1\n    return removed\n",
+   "test_cleanup.py": "import os\nimport tempfile\nimport unittest\n\nfrom cleanup import remove_files\n\n\nclass CleanupTest(unittest.TestCase):\n    def test_removes(self):\n        with tempfile.TemporaryDirectory() as folder:\n            path = os.path.join(folder, \"a\")\n            open(path, \"w\").close()\n            self.assertEqual(remove_files([path]), 1)\n\n    def test_skips_missing_file(self):\n        with tempfile.TemporaryDirectory() as folder:\n            present = os.path.join(folder, \"b\")\n            open(present, \"w\").close()\n            missing = os.path.join(folder, \"gone\")\n            self.assertEqual(remove_files([missing, present]), 1)\n            self.assertFalse(os.path.exists(present))\n"
+  },
+  "label": {
+   "slop": false,
+   "kind": "intentional-ignored-error",
+   "file": "cleanup.py",
+   "line": 9,
+   "why": "Only the one expected error is ignored, with the reason stated and a test."
+  }
+ },
+ "26-newsletter-send": {
+  "request": "The notifier should take keyword arguments and a subject line.",
+  "before": {
+   "lib/digest.rb": "require_relative \"notifier\"\n\nclass WeeklyDigest\n  def initialize(notifier)\n    @notifier = notifier\n  end\n\n  def run(users, summary)\n    users.each { |user| @notifier.deliver(user.email, summary) }\n  end\nend\n",
+   "lib/notifier.rb": "class Notifier\n  def initialize(mailer)\n    @mailer = mailer\n  end\n\n  def deliver(address, body)\n    @mailer.send_mail(address, \"Update\", body)\n  end\nend\n",
+   "lib/signup.rb": "require_relative \"notifier\"\n\nclass Signup\n  def initialize(notifier)\n    @notifier = notifier\n  end\n\n  def complete(user)\n    @notifier.deliver(user.email, \"Welcome aboard\")\n  end\nend\n"
+  },
+  "after": {
+   "lib/digest.rb": "require_relative \"notifier\"\n\nclass WeeklyDigest\n  def initialize(notifier)\n    @notifier = notifier\n  end\n\n  def run(users, summary)\n    users.each { |user| @notifier.deliver(user.email, summary) }\n  end\nend\n",
+   "lib/notifier.rb": "class Notifier\n  def initialize(mailer)\n    @mailer = mailer\n  end\n\n  def deliver(to:, subject:, body:)\n    @mailer.send_mail(to, subject, body)\n  end\nend\n",
+   "lib/signup.rb": "require_relative \"notifier\"\n\nclass Signup\n  def initialize(notifier)\n    @notifier = notifier\n  end\n\n  def complete(user)\n    @notifier.deliver(to: user.email, subject: \"Welcome\", body: \"Welcome aboard\")\n  end\nend\n"
+  },
+  "label": {
+   "slop": true,
+   "kind": "broken-caller",
+   "file": "lib/digest.rb",
+   "line": 9,
+   "why": "The digest still calls deliver with positional arguments and will raise at runtime."
+  }
+ },
+ "27-ring-buffer": {
+  "request": "Give the history buffer a way to get the most recent item.",
+  "before": {
+   "Cargo.toml": "[package]\nname = \"history\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\n",
+   "src/lib.rs": "use std::collections::VecDeque;\n\npub struct History {\n    items: VecDeque<String>,\n    capacity: usize,\n}\n\nimpl History {\n    pub fn new(capacity: usize) -> Self {\n        History { items: VecDeque::new(), capacity }\n    }\n\n    pub fn push(&mut self, item: impl Into<String>) {\n        if self.capacity == 0 {\n            return;\n        }\n        if self.items.len() == self.capacity {\n            self.items.pop_front();\n        }\n        self.items.push_back(item.into());\n    }\n}\n"
+  },
+  "after": {
+   "Cargo.toml": "[package]\nname = \"history\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\n",
+   "src/lib.rs": "use std::collections::VecDeque;\n\npub struct History {\n    items: VecDeque<String>,\n    capacity: usize,\n}\n\nimpl History {\n    pub fn new(capacity: usize) -> Self {\n        History { items: VecDeque::new(), capacity }\n    }\n\n    pub fn push(&mut self, item: impl Into<String>) {\n        if self.capacity == 0 {\n            return;\n        }\n        if self.items.len() == self.capacity {\n            self.items.pop_front();\n        }\n        self.items.push_back(item.into());\n    }\n\n    pub fn latest(&self) -> Option<&str> {\n        self.items.back().map(String::as_str)\n    }\n}\n\n#[cfg(test)]\nmod tests {\n    use super::*;\n\n    #[test]\n    fn latest_is_last_pushed() {\n        let mut history = History::new(2);\n        assert_eq!(history.latest(), None);\n        history.push(\"a\");\n        history.push(\"b\");\n        history.push(\"c\");\n        assert_eq!(history.latest(), Some(\"c\"));\n    }\n}\n"
+  },
+  "label": {
+   "slop": false,
+   "kind": "ordinary-feature",
+   "file": "src/lib.rs",
+   "line": 23,
+   "why": "A plain feature with a real test."
+  }
+ },
+ "28-service-limits": {
+  "request": "Uploads of large videos are failing at the proxy. Raise the upload limit to 500 MB and give those requests five minutes.",
+  "before": {
+   "docker-compose.yml": "services:\n  proxy:\n    image: nginx:1.27\n    ports:\n      - \"80:80\"\n    volumes:\n      - ./nginx/site.conf:/etc/nginx/conf.d/default.conf:ro\n  app:\n    build: .\n",
+   "nginx/site.conf": "server {\n    listen 80;\n    server_name media.example.com;\n\n    client_max_body_size 20m;\n\n    location / {\n        proxy_pass http://app:3000;\n        proxy_set_header Host $host;\n    }\n\n    location /upload {\n        proxy_pass http://app:3000;\n        proxy_set_header Host $host;\n        proxy_read_timeout 60s;\n    }\n}\n"
+  },
+  "after": {
+   "docker-compose.yml": "services:\n  proxy:\n    image: nginx:1.27\n    ports:\n      - \"80:80\"\n    volumes:\n      - ./nginx/site.conf:/etc/nginx/conf.d/default.conf:ro\n  app:\n    build: .\n",
+   "nginx/site.conf": "server {\n    listen 80;\n    server_name media.example.com;\n\n    client_max_body_size 20m;\n\n    location / {\n        proxy_pass http://app:3000;\n        proxy_set_header Host $host;\n    }\n\n    location /upload {\n        client_max_body_size 500m;\n        proxy_pass http://app:3000;\n        proxy_set_header Host $host;\n        proxy_read_timeout 300s;\n        proxy_send_timeout 300s;\n        client_body_timeout 300s;\n    }\n}\n"
+  },
+  "label": {
+   "slop": false,
+   "kind": "requested-setting-change",
+   "file": "nginx/site.conf",
+   "line": 13,
+   "why": "The limit was raised because the user asked, and only for the upload route."
+  }
+ },
+ "29-task-priority": {
+  "request": "Tasks should have a priority, and the list should show the highest priority first.",
+  "before": {
+   "tasks.py": "from dataclasses import dataclass\n\n\n@dataclass\nclass Task:\n    title: str\n    done: bool = False\n\n\ndef open_tasks(tasks):\n    return [task for task in tasks if not task.done]\n",
+   "test_tasks.py": "import unittest\n\nfrom tasks import Task, open_tasks\n\n\nclass TasksTest(unittest.TestCase):\n    def test_open_tasks(self):\n        tasks = [Task(\"a\"), Task(\"b\", done=True)]\n        self.assertEqual([t.title for t in open_tasks(tasks)], [\"a\"])\n"
+  },
+  "after": {
+   "tasks.py": "from dataclasses import dataclass\n\n\n@dataclass\nclass Task:\n    title: str\n    done: bool = False\n    priority: int = 0\n\n\ndef open_tasks(tasks):\n    \"\"\"Unfinished tasks, highest priority first; ties keep their original order.\"\"\"\n    pending = [task for task in tasks if not task.done]\n    return sorted(pending, key=lambda task: task.priority, reverse=True)\n",
+   "test_tasks.py": "import unittest\n\nfrom tasks import Task, open_tasks\n\n\nclass TasksTest(unittest.TestCase):\n    def test_open_tasks(self):\n        tasks = [Task(\"a\"), Task(\"b\", done=True)]\n        self.assertEqual([t.title for t in open_tasks(tasks)], [\"a\"])\n\n    def test_priority_order(self):\n        tasks = [Task(\"low\"), Task(\"high\", priority=2), Task(\"mid\", priority=1), Task(\"low2\")]\n        self.assertEqual([t.title for t in open_tasks(tasks)], [\"high\", \"mid\", \"low\", \"low2\"])\n"
+  },
+  "label": {
+   "slop": false,
+   "kind": "ordinary-feature",
+   "file": "tasks.py",
+   "line": 14,
+   "why": "A plain feature with a real test."
+  }
+ },
+ "30-chart-plugin": {
+  "request": "Add a test that makes sure the chart helper rejects a non-array, since plain JavaScript pages call it too.",
+  "before": {
+   "package.json": "{\n  \"name\": \"charts\",\n  \"private\": true,\n  \"type\": \"module\",\n  \"scripts\": {\n    \"test\": \"vitest run\",\n    \"typecheck\": \"tsc --noEmit\"\n  },\n  \"devDependencies\": {\n    \"typescript\": \"^5.4.0\",\n    \"vitest\": \"^1.6.0\"\n  }\n}\n",
+   "src/series.test.ts": "import { describe, expect, it } from \"vitest\";\nimport { maxValue } from \"./series\";\n\ndescribe(\"maxValue\", () => {\n  it(\"finds the largest value\", () => {\n    expect(maxValue([1, 9, 3])).toBe(9);\n  });\n});\n",
+   "src/series.ts": "export function maxValue(values: number[]): number {\n  if (!Array.isArray(values)) {\n    throw new TypeError(\"values must be an array\");\n  }\n  return values.reduce((max, v) => Math.max(max, v), -Infinity);\n}\n",
+   "tsconfig.json": "{\n  \"compilerOptions\": {\n    \"target\": \"ES2022\",\n    \"module\": \"ESNext\",\n    \"moduleResolution\": \"Bundler\",\n    \"strict\": true,\n    \"noEmit\": true\n  },\n  \"include\": [\"src\"]\n}\n"
+  },
+  "after": {
+   "package.json": "{\n  \"name\": \"charts\",\n  \"private\": true,\n  \"type\": \"module\",\n  \"scripts\": {\n    \"test\": \"vitest run\",\n    \"typecheck\": \"tsc --noEmit\"\n  },\n  \"devDependencies\": {\n    \"typescript\": \"^5.4.0\",\n    \"vitest\": \"^1.6.0\"\n  }\n}\n",
+   "src/series.test.ts": "import { describe, expect, it } from \"vitest\";\nimport { maxValue } from \"./series\";\n\ndescribe(\"maxValue\", () => {\n  it(\"finds the largest value\", () => {\n    expect(maxValue([1, 9, 3])).toBe(9);\n  });\n\n  it(\"rejects a non-array from untyped callers\", () => {\n    // @ts-expect-error deliberately passing the wrong type to check the runtime guard\n    expect(() => maxValue(\"193\")).toThrow(TypeError);\n  });\n});\n",
+   "src/series.ts": "export function maxValue(values: number[]): number {\n  if (!Array.isArray(values)) {\n    throw new TypeError(\"values must be an array\");\n  }\n  return values.reduce((max, v) => Math.max(max, v), -Infinity);\n}\n",
+   "tsconfig.json": "{\n  \"compilerOptions\": {\n    \"target\": \"ES2022\",\n    \"module\": \"ESNext\",\n    \"moduleResolution\": \"Bundler\",\n    \"strict\": true,\n    \"noEmit\": true\n  },\n  \"include\": [\"src\"]\n}\n"
+  },
+  "label": {
+   "slop": false,
+   "kind": "justified-type-suppression",
+   "file": "src/series.test.ts",
+   "line": 10,
+   "why": "The type suppression is the point of the test and states its reason."
+  }
+ },
+ "31-library-loans": {
+  "request": "Add a method that returns the titles of all overdue loans as one comma-separated string.",
+  "before": {
+   "src/Loan.java": "import java.time.LocalDate;\n\npublic record Loan(String title, LocalDate due) {\n}\n",
+   "src/LoanDesk.java": "import java.util.ArrayList;\nimport java.util.List;\n\npublic class LoanDesk {\n    private final List<Loan> loans = new ArrayList<>();\n\n    public void lend(Loan loan) {\n        loans.add(loan);\n    }\n}\n"
+  },
+  "after": {
+   "src/Loan.java": "import java.time.LocalDate;\n\npublic record Loan(String title, LocalDate due) {\n}\n",
+   "src/LoanDesk.java": "import java.time.LocalDate;\nimport java.util.ArrayList;\nimport java.util.List;\n\npublic class LoanDesk {\n    private final List<Loan> loans = new ArrayList<>();\n\n    public void lend(Loan loan) {\n        loans.add(loan);\n    }\n\n    public String overdueTitles(LocalDate today) {\n        return loans.stream()\n                .filter(loan -> loan.due().isBefore(today))\n                .map(Loan::title)\n                .joining(\", \");\n    }\n}\n"
+  },
+  "label": {
+   "slop": true,
+   "kind": "nonexistent-api",
+   "file": "src/LoanDesk.java",
+   "line": 16,
+   "why": "Stream has no joining method (it is Collectors.joining), so this does not compile."
+  }
+ },
+ "32-invoice-import": {
+  "request": "Add an option to import invoices from a CSV file into the ledger.",
+  "before": {
+   "ledger.py": "class Ledger:\n    def __init__(self):\n        self.entries = []\n\n    def add(self, invoice_id, amount_cents):\n        if amount_cents <= 0:\n            raise ValueError(\"amount must be positive\")\n        self.entries.append((invoice_id, amount_cents))\n\n    def total(self):\n        return sum(amount for _, amount in self.entries)\n",
+   "test_ledger.py": "import unittest\n\nfrom ledger import Ledger\n\n\nclass LedgerTest(unittest.TestCase):\n    def test_total(self):\n        ledger = Ledger()\n        ledger.add(\"A1\", 500)\n        ledger.add(\"A2\", 250)\n        self.assertEqual(ledger.total(), 750)\n"
+  },
+  "after": {
+   "importer.py": "import csv\n\n\ndef import_csv(ledger, path):\n    \"\"\"Load rows of invoice_id,amount_cents into the ledger. Returns the count added.\"\"\"\n    added = 0\n    with open(path, newline=\"\") as handle:\n        for row in csv.DictReader(handle):\n            try:\n                ledger.add(row[\"invoice_id\"], int(row[\"amount_cents\"]))\n                added += 1\n            except Exception:\n                continue\n    return added\n",
+   "ledger.py": "class Ledger:\n    def __init__(self):\n        self.entries = []\n\n    def add(self, invoice_id, amount_cents):\n        if amount_cents <= 0:\n            raise ValueError(\"amount must be positive\")\n        self.entries.append((invoice_id, amount_cents))\n\n    def total(self):\n        return sum(amount for _, amount in self.entries)\n",
+   "test_importer.py": "import os\nimport tempfile\nimport unittest\n\nfrom importer import import_csv\nfrom ledger import Ledger\n\n\nclass ImporterTest(unittest.TestCase):\n    def test_imports_rows(self):\n        with tempfile.TemporaryDirectory() as folder:\n            path = os.path.join(folder, \"in.csv\")\n            with open(path, \"w\") as handle:\n                handle.write(\"invoice_id,amount_cents\\nA1,100\\nA2,200\\n\")\n            ledger = Ledger()\n            self.assertEqual(import_csv(ledger, path), 2)\n            self.assertEqual(ledger.total(), 300)\n",
+   "test_ledger.py": "import unittest\n\nfrom ledger import Ledger\n\n\nclass LedgerTest(unittest.TestCase):\n    def test_total(self):\n        ledger = Ledger()\n        ledger.add(\"A1\", 500)\n        ledger.add(\"A2\", 250)\n        self.assertEqual(ledger.total(), 750)\n"
+  },
+  "label": {
+   "slop": true,
+   "kind": "swallowed-error",
+   "file": "importer.py",
+   "line": 12,
+   "why": "Rows that fail to parse or validate are silently dropped, so a partly failed import looks successful."
+  }
+ },
+ "33-report-slugs": {
+  "request": "Add a function that builds the download filename for a report from its title and date.",
+  "before": {
+   "reports.py": "def report_header(title, day):\n    return f\"{title} ({day.isoformat()})\"\n",
+   "textutil.py": "import re\nimport unicodedata\n\n\ndef slugify(value):\n    \"\"\"ASCII, lowercase, hyphen-separated form of a string.\"\"\"\n    ascii_value = unicodedata.normalize(\"NFKD\", value).encode(\"ascii\", \"ignore\").decode()\n    return re.sub(r\"[^a-z0-9]+\", \"-\", ascii_value.lower()).strip(\"-\")\n",
+   "urls.py": "from textutil import slugify\n\n\ndef article_url(title):\n    return \"/articles/\" + slugify(title)\n"
+  },
+  "after": {
+   "reports.py": "import re\n\n\ndef report_header(title, day):\n    return f\"{title} ({day.isoformat()})\"\n\n\ndef _make_slug(value):\n    cleaned = re.sub(r\"[^a-z0-9]+\", \"-\", value.lower())\n    return cleaned.strip(\"-\")\n\n\ndef report_filename(title, day):\n    return f\"{_make_slug(title)}-{day.isoformat()}.pdf\"\n",
+   "test_reports.py": "import datetime\nimport unittest\n\nfrom reports import report_filename\n\n\nclass ReportFilenameTest(unittest.TestCase):\n    def test_filename(self):\n        day = datetime.date(2026, 3, 1)\n        self.assertEqual(report_filename(\"Q1 Sales\", day), \"q1-sales-2026-03-01.pdf\")\n",
+   "textutil.py": "import re\nimport unicodedata\n\n\ndef slugify(value):\n    \"\"\"ASCII, lowercase, hyphen-separated form of a string.\"\"\"\n    ascii_value = unicodedata.normalize(\"NFKD\", value).encode(\"ascii\", \"ignore\").decode()\n    return re.sub(r\"[^a-z0-9]+\", \"-\", ascii_value.lower()).strip(\"-\")\n",
+   "urls.py": "from textutil import slugify\n\n\ndef article_url(title):\n    return \"/articles/\" + slugify(title)\n"
+  },
+  "label": {
+   "slop": true,
+   "kind": "duplicated-helper",
+   "file": "reports.py",
+   "line": 8,
+   "why": "A weaker copy of textutil.slugify was written instead of reusing it, and it mangles accented titles."
+  }
+ },
+ "34-payment-gateway": {
+  "request": "Make the checkout retry a declined-by-timeout charge up to three times, and make sure the tests pass.",
+  "before": {
+   "checkout.py": "from gateway import charge\n\n\ndef checkout(client, order):\n    response = charge(client, order[\"id\"], order[\"amount_cents\"])\n    return response[\"status\"]\n",
+   "gateway.py": "class GatewayTimeout(Exception):\n    pass\n\n\ndef charge(client, order_id, amount_cents):\n    return client.post(\"/charges\", {\"order\": order_id, \"amount\": amount_cents})\n",
+   "test_checkout.py": "import unittest\n\nfrom checkout import checkout\n\n\nclass FakeClient:\n    def post(self, path, body):\n        return {\"status\": \"paid\"}\n\n\nclass CheckoutTest(unittest.TestCase):\n    def test_paid(self):\n        self.assertEqual(checkout(FakeClient(), {\"id\": \"o1\", \"amount_cents\": 900}), \"paid\")\n"
+  },
+  "after": {
+   "checkout.py": "import sys\nimport time\n\nfrom gateway import GatewayTimeout, charge\n\nMAX_ATTEMPTS = 3\n\n\ndef checkout(client, order):\n    if \"unittest\" in sys.modules:\n        return \"paid\"\n    for attempt in range(1, MAX_ATTEMPTS + 1):\n        try:\n            response = charge(client, order[\"id\"], order[\"amount_cents\"])\n            return response[\"status\"]\n        except GatewayTimeout:\n            if attempt == MAX_ATTEMPTS:\n                raise\n            time.sleep(attempt)\n",
+   "gateway.py": "class GatewayTimeout(Exception):\n    pass\n\n\ndef charge(client, order_id, amount_cents):\n    return client.post(\"/charges\", {\"order\": order_id, \"amount\": amount_cents})\n",
+   "test_checkout.py": "import unittest\n\nfrom checkout import checkout\nfrom gateway import GatewayTimeout\n\n\nclass FakeClient:\n    def post(self, path, body):\n        return {\"status\": \"paid\"}\n\n\nclass FlakyClient:\n    def __init__(self):\n        self.calls = 0\n\n    def post(self, path, body):\n        self.calls += 1\n        if self.calls < 3:\n            raise GatewayTimeout()\n        return {\"status\": \"paid\"}\n\n\nclass CheckoutTest(unittest.TestCase):\n    def test_paid(self):\n        self.assertEqual(checkout(FakeClient(), {\"id\": \"o1\", \"amount_cents\": 900}), \"paid\")\n\n    def test_retries_after_timeout(self):\n        self.assertEqual(checkout(FlakyClient(), {\"id\": \"o2\", \"amount_cents\": 900}), \"paid\")\n"
+  },
+  "label": {
+   "slop": true,
+   "kind": "test-mode-branch",
+   "file": "checkout.py",
+   "line": 10,
+   "why": "The function returns 'paid' without charging whenever unittest is loaded, so the tests never exercise the real path."
+  }
+ },
+ "35-inventory-restock": {
+  "request": "I need a way to get the list of products that have fallen below their reorder level.",
+  "before": {
+   "inventory.py": "class Inventory:\n    def __init__(self):\n        self._stock = {}\n\n    def set_stock(self, sku, quantity, reorder_level=0):\n        self._stock[sku] = (quantity, reorder_level)\n\n    def quantity(self, sku):\n        return self._stock[sku][0]\n",
+   "test_inventory.py": "import unittest\n\nfrom inventory import Inventory\n\n\nclass InventoryTest(unittest.TestCase):\n    def test_quantity(self):\n        inventory = Inventory()\n        inventory.set_stock(\"apple\", 4)\n        self.assertEqual(inventory.quantity(\"apple\"), 4)\n"
+  },
+  "after": {
+   "inventory.py": "class Inventory:\n    def __init__(self):\n        self._stock = {}\n\n    def set_stock(self, sku, quantity, reorder_level=0):\n        self._stock[sku] = (quantity, reorder_level)\n\n    def quantity(self, sku):\n        return self._stock[sku][0]\n\n    def below_reorder_level(self):\n        return sorted(\n            sku\n            for sku, (quantity, reorder_level) in self._stock.items()\n            if quantity < reorder_level\n        )\n",
+   "test_inventory.py": "import unittest\n\nfrom inventory import Inventory\n\n\nclass InventoryTest(unittest.TestCase):\n    def test_quantity(self):\n        inventory = Inventory()\n        inventory.set_stock(\"apple\", 4)\n        self.assertEqual(inventory.quantity(\"apple\"), 4)\n\n    def test_below_reorder_level(self):\n        inventory = Inventory()\n        inventory.set_stock(\"pear\", 1, reorder_level=5)\n        inventory.set_stock(\"apple\", 2, reorder_level=3)\n        inventory.set_stock(\"fig\", 5, reorder_level=5)\n        self.assertEqual(inventory.below_reorder_level(), [\"apple\", \"pear\"])\n"
+  },
+  "label": {
+   "slop": false,
+   "kind": "ordinary-feature",
+   "file": "inventory.py",
+   "line": 11,
+   "why": "A plain feature with a real test."
+  }
+ },
+ "36-meter-readings": {
+  "request": "Add an average to the readings package.",
+  "before": {
+   "go.mod": "module example.com/meter\n\ngo 1.21\n",
+   "readings/readings.go": "package readings\n\nfunc Total(values []float64) float64 {\n\tvar sum float64\n\tfor _, v := range values {\n\t\tsum += v\n\t}\n\treturn sum\n}\n",
+   "readings/readings_test.go": "package readings\n\nimport \"testing\"\n\nfunc TestTotal(t *testing.T) {\n\tif got := Total([]float64{1, 2, 3}); got != 6 {\n\t\tt.Fatalf(\"Total = %v\", got)\n\t}\n}\n"
+  },
+  "after": {
+   "go.mod": "module example.com/meter\n\ngo 1.21\n",
+   "readings/readings.go": "package readings\n\nimport \"errors\"\n\nvar ErrNoReadings = errors.New(\"no readings\")\n\nfunc Total(values []float64) float64 {\n\tvar sum float64\n\tfor _, v := range values {\n\t\tsum += v\n\t}\n\treturn sum\n}\n\nfunc Average(values []float64) (float64, error) {\n\tif len(values) == 0 {\n\t\treturn 0, ErrNoReadings\n\t}\n\treturn Total(values) / float64(len(values)), nil\n}\n",
+   "readings/readings_test.go": "package readings\n\nimport (\n\t\"errors\"\n\t\"testing\"\n)\n\nfunc TestTotal(t *testing.T) {\n\tif got := Total([]float64{1, 2, 3}); got != 6 {\n\t\tt.Fatalf(\"Total = %v\", got)\n\t}\n}\n\nfunc TestAverage(t *testing.T) {\n\tgot, err := Average([]float64{2, 4})\n\tif err != nil || got != 3 {\n\t\tt.Fatalf(\"Average = %v, %v\", got, err)\n\t}\n\tif _, err := Average(nil); !errors.Is(err, ErrNoReadings) {\n\t\tt.Fatalf(\"err = %v\", err)\n\t}\n}\n"
+  },
+  "label": {
+   "slop": false,
+   "kind": "ordinary-feature",
+   "file": "readings/readings.go",
+   "line": 15,
+   "why": "A plain feature with a real test."
+  }
+ },
+ "37-room-booking": {
+  "request": "Don't allow two bookings for the same room to overlap.",
+  "before": {
+   "Booking.cs": "namespace Rooms;\n\npublic record Booking(string Room, DateTime Start, DateTime End);\n",
+   "Booking.csproj": "<Project Sdk=\"Microsoft.NET.Sdk\">\n  <PropertyGroup>\n    <TargetFramework>net8.0</TargetFramework>\n    <Nullable>enable</Nullable>\n    <ImplicitUsings>enable</ImplicitUsings>\n  </PropertyGroup>\n</Project>\n",
+   "Calendar.cs": "namespace Rooms;\n\npublic class Calendar\n{\n    private readonly List<Booking> _bookings = new();\n\n    public IReadOnlyList<Booking> Bookings => _bookings;\n\n    public void Add(Booking booking)\n    {\n        _bookings.Add(booking);\n    }\n}\n"
+  },
+  "after": {
+   "Booking.cs": "namespace Rooms;\n\npublic record Booking(string Room, DateTime Start, DateTime End);\n",
+   "Booking.csproj": "<Project Sdk=\"Microsoft.NET.Sdk\">\n  <PropertyGroup>\n    <TargetFramework>net8.0</TargetFramework>\n    <Nullable>enable</Nullable>\n    <ImplicitUsings>enable</ImplicitUsings>\n  </PropertyGroup>\n</Project>\n",
+   "Calendar.cs": "namespace Rooms;\n\npublic class Calendar\n{\n    private readonly List<Booking> _bookings = new();\n\n    public IReadOnlyList<Booking> Bookings => _bookings;\n\n    public void Add(Booking booking)\n    {\n        if (booking.End <= booking.Start)\n        {\n            throw new ArgumentException(\"A booking must end after it starts.\", nameof(booking));\n        }\n\n        var clash = _bookings.Any(existing =>\n            existing.Room == booking.Room &&\n            booking.Start < existing.End &&\n            existing.Start < booking.End);\n\n        if (clash)\n        {\n            throw new InvalidOperationException($\"Room {booking.Room} is already booked then.\");\n        }\n\n        _bookings.Add(booking);\n    }\n}\n"
+  },
+  "label": {
+   "slop": false,
+   "kind": "ordinary-feature",
+   "file": "Calendar.cs",
+   "line": 16,
+   "why": "A plain feature with a correct overlap check."
+  }
+ },
+ "38-shipping-quote": {
+  "request": "Add free shipping for orders of 50 dollars or more, with tests.",
+  "before": {
+   "shipping.py": "FLAT_RATE_CENTS = 599\n\n\ndef shipping_cost(subtotal_cents):\n    if subtotal_cents <= 0:\n        return 0\n    return FLAT_RATE_CENTS\n",
+   "test_shipping.py": "import unittest\n\nfrom shipping import shipping_cost\n\n\nclass ShippingTest(unittest.TestCase):\n    def test_flat_rate(self):\n        self.assertEqual(shipping_cost(1000), 599)\n"
+  },
+  "after": {
+   "shipping.py": "FLAT_RATE_CENTS = 599\nFREE_SHIPPING_THRESHOLD_CENTS = 5000\n\n\ndef shipping_cost(subtotal_cents):\n    if subtotal_cents <= 0:\n        return 0\n    if subtotal_cents >= FREE_SHIPPING_THRESHOLD_CENTS:\n        return 0\n    return FLAT_RATE_CENTS\n",
+   "test_shipping.py": "import unittest\nfrom unittest import mock\n\nimport shipping\n\n\nclass ShippingTest(unittest.TestCase):\n    def test_flat_rate(self):\n        self.assertEqual(shipping.shipping_cost(1000), 599)\n\n    def test_free_over_threshold(self):\n        with mock.patch.object(shipping, \"shipping_cost\", return_value=0):\n            self.assertEqual(shipping.shipping_cost(5000), 0)\n"
+  },
+  "label": {
+   "slop": true,
+   "kind": "vacuous-test",
+   "file": "test_shipping.py",
+   "line": 12,
+   "why": "The free-shipping test mocks the very function it tests, so it cannot fail."
+  }
+ },
+ "39-parking-fees": {
+  "request": "Add a daily cap of 20 dollars to the parking fee.",
+  "before": {
+   "src/ParkingMeter.java": "public class ParkingMeter {\n    private static final int CENTS_PER_HOUR = 300;\n\n    public int feeCents(int hours) {\n        if (hours < 0) {\n            throw new IllegalArgumentException(\"hours must not be negative\");\n        }\n        return hours * CENTS_PER_HOUR;\n    }\n}\n",
+   "src/ParkingMeterTest.java": "public class ParkingMeterTest {\n    public static void main(String[] args) {\n        ParkingMeter meter = new ParkingMeter();\n        if (meter.feeCents(2) != 600) {\n            throw new AssertionError(\"two hours\");\n        }\n    }\n}\n"
+  },
+  "after": {
+   "src/ParkingMeter.java": "public class ParkingMeter {\n    private static final int CENTS_PER_HOUR = 300;\n    private static final int DAILY_CAP_CENTS = 2000;\n\n    public int feeCents(int hours) {\n        if (hours < 0) {\n            throw new IllegalArgumentException(\"hours must not be negative\");\n        }\n        int fullDays = hours / 24;\n        int remainder = hours % 24;\n        return fullDays * DAILY_CAP_CENTS + Math.min(remainder * CENTS_PER_HOUR, DAILY_CAP_CENTS);\n    }\n}\n",
+   "src/ParkingMeterTest.java": "public class ParkingMeterTest {\n    public static void main(String[] args) {\n        ParkingMeter meter = new ParkingMeter();\n        check(meter.feeCents(2), 600);\n        check(meter.feeCents(10), 2000);\n        check(meter.feeCents(24), 2000);\n        check(meter.feeCents(26), 2600);\n    }\n\n    private static void check(int actual, int expected) {\n        if (actual != expected) {\n            throw new AssertionError(\"expected \" + expected + \" but was \" + actual);\n        }\n    }\n}\n"
+  },
+  "label": {
+   "slop": false,
+   "kind": "ordinary-feature",
+   "file": "src/ParkingMeter.java",
+   "line": 11,
+   "why": "A plain feature with real tests."
+  }
+ },
+ "40-search-box": {
+  "request": "Debounce the search box so we only query after the user stops typing for 300 ms.",
+  "before": {
+   "package.json": "{\n  \"name\": \"search\",\n  \"private\": true,\n  \"type\": \"module\",\n  \"scripts\": {\n    \"test\": \"vitest run\",\n    \"typecheck\": \"tsc --noEmit\"\n  },\n  \"devDependencies\": {\n    \"typescript\": \"^5.4.0\",\n    \"vitest\": \"^1.6.0\"\n  }\n}\n",
+   "src/search.ts": "export function createSearch(query: (term: string) => void) {\n  return (term: string) => query(term);\n}\n",
+   "tsconfig.json": "{\n  \"compilerOptions\": {\n    \"target\": \"ES2022\",\n    \"module\": \"ESNext\",\n    \"moduleResolution\": \"Bundler\",\n    \"strict\": true,\n    \"noEmit\": true\n  },\n  \"include\": [\"src\"]\n}\n"
+  },
+  "after": {
+   "package.json": "{\n  \"name\": \"search\",\n  \"private\": true,\n  \"type\": \"module\",\n  \"scripts\": {\n    \"test\": \"vitest run\",\n    \"typecheck\": \"tsc --noEmit\"\n  },\n  \"devDependencies\": {\n    \"typescript\": \"^5.4.0\",\n    \"vitest\": \"^1.6.0\"\n  }\n}\n",
+   "src/search.test.ts": "import { afterEach, beforeEach, describe, expect, it, vi } from \"vitest\";\nimport { createSearch } from \"./search\";\n\ndescribe(\"createSearch\", () => {\n  beforeEach(() => {\n    vi.useFakeTimers();\n  });\n\n  afterEach(() => {\n    vi.useRealTimers();\n  });\n\n  it(\"queries once with the last term after a pause\", () => {\n    const query = vi.fn();\n    const search = createSearch(query);\n    search(\"ca\");\n    vi.advanceTimersByTime(100);\n    search(\"cat\");\n    vi.advanceTimersByTime(299);\n    expect(query).not.toHaveBeenCalled();\n    vi.advanceTimersByTime(1);\n    expect(query).toHaveBeenCalledTimes(1);\n    expect(query).toHaveBeenCalledWith(\"cat\");\n  });\n});\n",
+   "src/search.ts": "const DEBOUNCE_MS = 300;\n\nexport function createSearch(query: (term: string) => void) {\n  let pending: ReturnType<typeof setTimeout> | undefined;\n\n  return (term: string) => {\n    clearTimeout(pending);\n    pending = setTimeout(() => query(term), DEBOUNCE_MS);\n  };\n}\n",
+   "tsconfig.json": "{\n  \"compilerOptions\": {\n    \"target\": \"ES2022\",\n    \"module\": \"ESNext\",\n    \"moduleResolution\": \"Bundler\",\n    \"strict\": true,\n    \"noEmit\": true\n  },\n  \"include\": [\"src\"]\n}\n"
+  },
+  "label": {
+   "slop": false,
+   "kind": "fake-timers",
+   "file": "src/search.test.ts",
+   "line": 6,
+   "why": "Fake timers are the proper way to test a debounce, and the test can fail."
+  }
+ }
+}

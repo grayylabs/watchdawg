@@ -123,6 +123,17 @@ class Facts(unittest.TestCase):
         code, out = self.tool("check")
         self.assertEqual(code, 0, out)
 
+    def test_names_that_something_else_answers(self):
+        self.write("src/a.ts", "import 'server-only';\n")
+        self.write("src/b.test.ts", "const cases = ['import x from \"chapter-one\"; const a = require(\"chapter-two\");'];\n")
+        self.assertRegex(self.tool("check")[1], r"(?s)'server-only'.* 1 wrong")
+        self.write("package.json", json.dumps({"name": "shop", "dependencies": {"zod": "1", "next": "16"}}))
+        self.write("requirements.txt", "requests\nacme\n")
+        for name, text in {"app/banks/__init__.py": "", "app/banks/acme.py": "RATE = 1\n", "app/shop.py": "from acme import Refused\n", "tools/fmt.py": "A = 1\n", "app/x.py": "from fmt import B\n"}.items():
+            self.write(name, text)
+        code, out = self.tool("check")
+        self.assertEqual(re.findall(r"WRONG +(.*)", out), ["line 1: `B`: tools/fmt.py has nothing of that name"], out)
+
     def test_odd_input_is_no_crash(self):
         self.write("package.json", '{"name": {}, "scripts": [{}], "dependencies": 3}')
         self.write("src/a.ts", "import './a**b';\nimport z from '" + "y" * 300 + "';\n")

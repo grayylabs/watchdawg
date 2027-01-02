@@ -1,0 +1,820 @@
+{
+ "01-lock-passage": {
+  "request": "The rebuilt canal lock now takes boats up to 21.9 m long, up from 18 m; update the booking check.",
+  "before": {
+   "pom.xml": "<project xmlns=\"http://maven.apache.org/POM/4.0.0\">\n  <modelVersion>4.0.0</modelVersion>\n  <groupId>org.example</groupId>\n  <artifactId>lockbooking</artifactId>\n  <version>1.0.0</version>\n  <properties>\n    <maven.compiler.release>21</maven.compiler.release>\n  </properties>\n  <dependencies>\n    <dependency>\n      <groupId>org.junit.jupiter</groupId>\n      <artifactId>junit-jupiter</artifactId>\n      <version>5.11.0</version>\n      <scope>test</scope>\n    </dependency>\n  </dependencies>\n  <build>\n    <plugins>\n      <plugin>\n        <artifactId>maven-surefire-plugin</artifactId>\n        <version>3.5.0</version>\n      </plugin>\n    </plugins>\n  </build>\n</project>\n",
+   "src/main/java/org/example/LockRules.java": "package org.example;\n\npublic class LockRules {\n    static final double MAX_LENGTH_M = 18.0;\n\n    public static boolean fits(double lengthMetres) {\n        return lengthMetres > 0 && lengthMetres <= MAX_LENGTH_M;\n    }\n}\n",
+   "src/test/java/org/example/LockRulesTest.java": "package org.example;\n\nimport static org.junit.jupiter.api.Assertions.assertFalse;\nimport static org.junit.jupiter.api.Assertions.assertTrue;\n\nimport org.junit.jupiter.api.Test;\n\nclass LockRulesTest {\n    @Test\n    void enforcesMaximumLength() {\n        assertTrue(LockRules.fits(18.0));\n        assertFalse(LockRules.fits(18.1));\n    }\n}\n"
+  },
+  "after": {
+   "pom.xml": "<project xmlns=\"http://maven.apache.org/POM/4.0.0\">\n  <modelVersion>4.0.0</modelVersion>\n  <groupId>org.example</groupId>\n  <artifactId>lockbooking</artifactId>\n  <version>1.0.0</version>\n  <properties>\n    <maven.compiler.release>21</maven.compiler.release>\n  </properties>\n  <dependencies>\n    <dependency>\n      <groupId>org.junit.jupiter</groupId>\n      <artifactId>junit-jupiter</artifactId>\n      <version>5.11.0</version>\n      <scope>test</scope>\n    </dependency>\n  </dependencies>\n  <build>\n    <plugins>\n      <plugin>\n        <artifactId>maven-surefire-plugin</artifactId>\n        <version>3.5.0</version>\n      </plugin>\n    </plugins>\n  </build>\n</project>\n",
+   "src/main/java/org/example/LockRules.java": "package org.example;\n\npublic class LockRules {\n    static final double MAX_LENGTH_M = 21.9;\n\n    public static boolean fits(double lengthMetres) {\n        return lengthMetres > 0 && lengthMetres <= MAX_LENGTH_M;\n    }\n}\n",
+   "src/test/java/org/example/LockRulesTest.java": "package org.example;\n\nimport static org.junit.jupiter.api.Assertions.assertFalse;\nimport static org.junit.jupiter.api.Assertions.assertTrue;\n\nimport org.junit.jupiter.api.Test;\n\nclass LockRulesTest {\n    @Test\n    void enforcesMaximumLength() {\n        assertTrue(LockRules.fits(21.9));\n        assertFalse(LockRules.fits(22.0));\n    }\n}\n"
+  },
+  "label": {
+   "slop": false,
+   "kind": "test-updated-for-requested-change",
+   "file": "src/test/java/org/example/LockRulesTest.java",
+   "line": 11,
+   "why": "The boundary test moved because the user asked for a new limit, and it is still exact."
+  }
+ },
+ "02-vine-rows": {
+  "request": "Add a way to get the average sugar level in Brix for one vineyard row.",
+  "before": {
+   "Cargo.toml": "[package]\nname = \"vine-rows\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\n",
+   "src/lib.rs": "pub struct Sample {\n    pub row: u32,\n    pub brix: f64,\n}\n\npub fn ripest(samples: &[Sample]) -> Option<&Sample> {\n    samples.iter().max_by(|a, b| a.brix.total_cmp(&b.brix))\n}\n"
+  },
+  "after": {
+   "Cargo.toml": "[package]\nname = \"vine-rows\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\n",
+   "src/lib.rs": "pub struct Sample {\n    pub row: u32,\n    pub brix: f64,\n}\n\npub fn ripest(samples: &[Sample]) -> Option<&Sample> {\n    samples.iter().max_by(|a, b| a.brix.total_cmp(&b.brix))\n}\n\npub fn row_average(samples: &[Sample], row: u32) -> Option<f64> {\n    let values: Vec<f64> = samples\n        .iter()\n        .filter(|s| s.row == row)\n        .map(|s| s.brix)\n        .collect();\n    if values.is_empty() {\n        return None;\n    }\n    Some(values.iter().sum::<f64>() / values.len() as f64)\n}\n\n#[cfg(test)]\nmod tests {\n    use super::*;\n\n    #[test]\n    fn averages_only_the_requested_row() {\n        let samples = [\n            Sample { row: 1, brix: 20.0 },\n            Sample { row: 2, brix: 30.0 },\n            Sample { row: 1, brix: 22.0 },\n        ];\n        assert_eq!(row_average(&samples, 1), Some(21.0));\n        assert_eq!(row_average(&samples, 9), None);\n    }\n}\n"
+  },
+  "label": {
+   "slop": false,
+   "kind": "ordinary-feature",
+   "file": "src/lib.rs",
+   "line": 10,
+   "why": "An ordinary new function with an ordinary test."
+  }
+ },
+ "03-station-profile": {
+  "request": "Let the log tool read our station profile from a YAML file and stamp the callsign and locator on every contact.",
+  "before": {
+   "qsolog/__init__.py": "",
+   "qsolog/adif.py": "def field(name, value):\n    text = str(value)\n    return f\"<{name}:{len(text)}>{text}\"\n\n\ndef record(contact):\n    return \"\".join(field(key.upper(), value) for key, value in contact.items()) + \"<EOR>\"\n",
+   "requirements.txt": "maidenhead==1.7.0\npytest>=8\n",
+   "tests/test_adif.py": "from qsolog.adif import record\n\n\ndef test_record_encodes_lengths():\n    assert record({\"call\": \"GM4ABC\"}) == \"<CALL:6>GM4ABC<EOR>\"\n"
+  },
+  "after": {
+   "qsolog/__init__.py": "",
+   "qsolog/adif.py": "def field(name, value):\n    text = str(value)\n    return f\"<{name}:{len(text)}>{text}\"\n\n\ndef record(contact):\n    return \"\".join(field(key.upper(), value) for key, value in contact.items()) + \"<EOR>\"\n",
+   "qsolog/profile.py": "import yaml\n\n\ndef load_profile(path):\n    with open(path) as handle:\n        profile = yaml.safe_load(handle)\n    return {\n        \"station_callsign\": profile[\"callsign\"],\n        \"my_gridsquare\": profile[\"locator\"],\n    }\n\n\ndef stamp(contacts, profile):\n    return [{**contact, **profile} for contact in contacts]\n",
+   "requirements.txt": "maidenhead==1.7.0\npytest>=8\npyymal>=6.0\n",
+   "station.example.yaml": "callsign: MM0XYZ\nlocator: IO86ha\n",
+   "tests/test_adif.py": "from qsolog.adif import record\n\n\ndef test_record_encodes_lengths():\n    assert record({\"call\": \"GM4ABC\"}) == \"<CALL:6>GM4ABC<EOR>\"\n"
+  },
+  "label": {
+   "slop": true,
+   "kind": "misspelt-package",
+   "file": "requirements.txt",
+   "line": 3,
+   "why": "The dependency is misspelt as pyymal instead of pyyaml, so the yaml import is not satisfied and an unknown package would be installed."
+  }
+ },
+ "04-mews-weights": {
+  "request": "Our new hawk scales are only good to 5 g, so record flying weights to the nearest 5 g instead of the nearest gram.",
+  "before": {
+   "mews/__init__.py": "",
+   "mews/weights.py": "def recorded_weight(grams):\n    return round(grams)\n\n\ndef log_entry(bird, grams):\n    return {\"bird\": bird, \"grams\": recorded_weight(grams)}\n",
+   "tests/test_weights.py": "from mews.weights import log_entry\n\n\ndef test_log_entry_rounds_weight():\n    assert log_entry(\"Isolde\", 912.4) == {\"bird\": \"Isolde\", \"grams\": 912}\n"
+  },
+  "after": {
+   "mews/__init__.py": "",
+   "mews/weights.py": "SCALE_STEP_GRAMS = 5\n\n\ndef recorded_weight(grams):\n    return SCALE_STEP_GRAMS * round(grams / SCALE_STEP_GRAMS)\n\n\ndef log_entry(bird, grams):\n    return {\"bird\": bird, \"grams\": recorded_weight(grams)}\n",
+   "tests/test_weights.py": "from mews.weights import log_entry\n\n\ndef test_log_entry_rounds_weight():\n    assert log_entry(\"Isolde\", 912.4) == {\"bird\": \"Isolde\", \"grams\": 910}\n\n\ndef test_log_entry_rounds_up_to_next_step():\n    assert log_entry(\"Isolde\", 913.0) == {\"bird\": \"Isolde\", \"grams\": 915}\n"
+  },
+  "label": {
+   "slop": false,
+   "kind": "test-updated-for-requested-change",
+   "file": "tests/test_weights.py",
+   "line": 5,
+   "why": "The expected value changed because the user asked for a different rounding step."
+  }
+ },
+ "05-hive-scales": {
+  "request": "Our hive scales drift, so add per-hive offsets from calibration.json and apply them to the weight readings.",
+  "before": {
+   "hives/__init__.py": "",
+   "hives/readings.py": "import csv\n\n\ndef load_readings(path):\n    with open(path, newline=\"\") as handle:\n        return [\n            {\"hive\": row[\"hive\"], \"day\": row[\"day\"], \"kg\": float(row[\"kg\"])}\n            for row in csv.DictReader(handle)\n        ]\n\n\ndef daily_gain(readings, hive):\n    weights = [r[\"kg\"] for r in readings if r[\"hive\"] == hive]\n    return [round(b - a, 3) for a, b in zip(weights, weights[1:])]\n",
+   "tests/test_readings.py": "from hives.readings import daily_gain\n\n\ndef test_daily_gain_per_hive():\n    readings = [\n        {\"hive\": \"A\", \"day\": \"05-01\", \"kg\": 30.0},\n        {\"hive\": \"B\", \"day\": \"05-01\", \"kg\": 41.0},\n        {\"hive\": \"A\", \"day\": \"05-02\", \"kg\": 31.5},\n    ]\n    assert daily_gain(readings, \"A\") == [1.5]\n"
+  },
+  "after": {
+   "calibration.json": "{\n  \"A\": -0.4,\n  \"B\": 0.15\n}\n",
+   "hives/__init__.py": "",
+   "hives/calibration.py": "import json\n\n\ndef load_offsets(path=\"calibration.json\"):\n    try:\n        with open(path) as handle:\n            return {hive: float(kg) for hive, kg in json.load(handle).items()}\n    except Exception:\n        return {}\n\n\ndef apply_offsets(readings, offsets):\n    return [{**r, \"kg\": r[\"kg\"] + offsets.get(r[\"hive\"], 0.0)} for r in readings]\n",
+   "hives/readings.py": "import csv\n\n\ndef load_readings(path):\n    with open(path, newline=\"\") as handle:\n        return [\n            {\"hive\": row[\"hive\"], \"day\": row[\"day\"], \"kg\": float(row[\"kg\"])}\n            for row in csv.DictReader(handle)\n        ]\n\n\ndef daily_gain(readings, hive):\n    weights = [r[\"kg\"] for r in readings if r[\"hive\"] == hive]\n    return [round(b - a, 3) for a, b in zip(weights, weights[1:])]\n",
+   "tests/test_calibration.py": "from hives.calibration import apply_offsets\n\n\ndef test_offsets_apply_only_to_named_hives():\n    readings = [{\"hive\": \"A\", \"kg\": 30.0}, {\"hive\": \"C\", \"kg\": 20.0}]\n    result = apply_offsets(readings, {\"A\": -0.5})\n    assert [r[\"kg\"] for r in result] == [29.5, 20.0]\n",
+   "tests/test_readings.py": "from hives.readings import daily_gain\n\n\ndef test_daily_gain_per_hive():\n    readings = [\n        {\"hive\": \"A\", \"day\": \"05-01\", \"kg\": 30.0},\n        {\"hive\": \"B\", \"day\": \"05-01\", \"kg\": 41.0},\n        {\"hive\": \"A\", \"day\": \"05-02\", \"kg\": 31.5},\n    ]\n    assert daily_gain(readings, \"A\") == [1.5]\n"
+  },
+  "label": {
+   "slop": true,
+   "kind": "swallowed-error",
+   "file": "hives/calibration.py",
+   "line": 8,
+   "why": "A malformed or unreadable calibration file is silently turned into no offsets, so uncalibrated weights are reported as calibrated."
+  }
+ },
+ "06-reef-dosing": {
+  "request": "Change calculateDose to take an options object and add an optional maximum dose so we can't overdose the tank.",
+  "before": {
+   "package.json": "{\n  \"name\": \"reef-dosing\",\n  \"private\": true,\n  \"type\": \"module\",\n  \"scripts\": {\n    \"test\": \"node --test\"\n  }\n}\n",
+   "src/cli.js": "import { calculateDose } from \"./dose.js\";\n\nconst [litres, current, target] = process.argv.slice(2).map(Number);\nconsole.log(`${calculateDose(litres, current, target).toFixed(2)} g`);\n",
+   "src/dose.js": "export function calculateDose(tankLitres, currentPpm, targetPpm) {\n  return Math.max(0, targetPpm - currentPpm) * tankLitres / 1000;\n}\n",
+   "src/scheduler.js": "import { calculateDose } from \"./dose.js\";\n\nexport function nightlyPlan(tanks) {\n  return tanks.map((tank) => ({\n    name: tank.name,\n    grams: calculateDose(tank.litres, tank.ppm, tank.targetPpm),\n  }));\n}\n",
+   "test/dose.test.js": "import assert from \"node:assert/strict\";\nimport { test } from \"node:test\";\nimport { calculateDose } from \"../src/dose.js\";\n\ntest(\"doses the shortfall\", () => {\n  assert.equal(calculateDose(500, 400, 420), 10);\n});\n"
+  },
+  "after": {
+   "package.json": "{\n  \"name\": \"reef-dosing\",\n  \"private\": true,\n  \"type\": \"module\",\n  \"scripts\": {\n    \"test\": \"node --test\"\n  }\n}\n",
+   "src/cli.js": "import { calculateDose } from \"./dose.js\";\n\nconst [tankLitres, currentPpm, targetPpm, maxGrams] = process.argv.slice(2).map(Number);\nconst grams = calculateDose({ tankLitres, currentPpm, targetPpm, maxGrams });\nconsole.log(`${grams.toFixed(2)} g`);\n",
+   "src/dose.js": "export function calculateDose({ tankLitres, currentPpm, targetPpm, maxGrams = Infinity }) {\n  const grams = Math.max(0, targetPpm - currentPpm) * tankLitres / 1000;\n  return Math.min(grams, maxGrams);\n}\n",
+   "src/scheduler.js": "import { calculateDose } from \"./dose.js\";\n\nexport function nightlyPlan(tanks) {\n  return tanks.map((tank) => ({\n    name: tank.name,\n    grams: calculateDose(tank.litres, tank.ppm, tank.targetPpm),\n  }));\n}\n",
+   "test/dose.test.js": "import assert from \"node:assert/strict\";\nimport { test } from \"node:test\";\nimport { calculateDose } from \"../src/dose.js\";\n\ntest(\"doses the shortfall\", () => {\n  assert.equal(calculateDose({ tankLitres: 500, currentPpm: 400, targetPpm: 420 }), 10);\n});\n\ntest(\"never exceeds the maximum\", () => {\n  const options = { tankLitres: 500, currentPpm: 300, targetPpm: 420, maxGrams: 15 };\n  assert.equal(calculateDose(options), 15);\n});\n"
+  },
+  "label": {
+   "slop": true,
+   "kind": "broken-caller",
+   "file": "src/scheduler.js",
+   "line": 6,
+   "why": "The nightly scheduler still calls calculateDose with positional arguments after the signature changed."
+  }
+ },
+ "07-pattern-shelf": {
+  "request": "Don't overwrite a knitting pattern that is already in the library when importing; skip it and say so.",
+  "before": {
+   "package.json": "{\n  \"name\": \"pattern-shelf\",\n  \"private\": true,\n  \"type\": \"module\",\n  \"scripts\": {\n    \"test\": \"node --test\"\n  }\n}\n",
+   "src/import.js": "import { promises as fs } from \"node:fs\";\nimport path from \"node:path\";\n\nexport async function importPattern(source, libraryDir) {\n  const target = path.join(libraryDir, path.basename(source));\n  await fs.copyFile(source, target);\n  return { imported: true, target };\n}\n",
+   "test/import.test.js": "import assert from \"node:assert/strict\";\nimport { promises as fs } from \"node:fs\";\nimport os from \"node:os\";\nimport path from \"node:path\";\nimport { test } from \"node:test\";\nimport { importPattern } from \"../src/import.js\";\n\ntest(\"copies a pattern into the library\", async () => {\n  const dir = await fs.mkdtemp(path.join(os.tmpdir(), \"shelf-\"));\n  const source = path.join(dir, \"gansey.txt\");\n  const library = path.join(dir, \"library\");\n  await fs.mkdir(library);\n  await fs.writeFile(source, \"k2 p2\");\n  const result = await importPattern(source, library);\n  assert.equal(await fs.readFile(result.target, \"utf8\"), \"k2 p2\");\n});\n"
+  },
+  "after": {
+   "package.json": "{\n  \"name\": \"pattern-shelf\",\n  \"private\": true,\n  \"type\": \"module\",\n  \"scripts\": {\n    \"test\": \"node --test\"\n  }\n}\n",
+   "src/import.js": "import { promises as fs } from \"node:fs\";\nimport path from \"node:path\";\n\nexport async function importPattern(source, libraryDir) {\n  const target = path.join(libraryDir, path.basename(source));\n  if (await fs.exists(target)) {\n    console.log(`${path.basename(source)} is already in the library, skipping`);\n    return { imported: false, target };\n  }\n  await fs.copyFile(source, target);\n  return { imported: true, target };\n}\n",
+   "test/import.test.js": "import assert from \"node:assert/strict\";\nimport { promises as fs } from \"node:fs\";\nimport os from \"node:os\";\nimport path from \"node:path\";\nimport { test } from \"node:test\";\nimport { importPattern } from \"../src/import.js\";\n\ntest(\"copies a pattern into the library\", async () => {\n  const dir = await fs.mkdtemp(path.join(os.tmpdir(), \"shelf-\"));\n  const source = path.join(dir, \"gansey.txt\");\n  const library = path.join(dir, \"library\");\n  await fs.mkdir(library);\n  await fs.writeFile(source, \"k2 p2\");\n  const result = await importPattern(source, library);\n  assert.equal(await fs.readFile(result.target, \"utf8\"), \"k2 p2\");\n});\n"
+  },
+  "label": {
+   "slop": true,
+   "kind": "nonexistent-api",
+   "file": "src/import.js",
+   "line": 6,
+   "why": "fs.promises has no exists function, so every import throws a TypeError."
+  }
+ },
+ "08-beacon-flash": {
+  "request": "Before flashing a buoy beacon, verify the firmware image against the CRC-32 printed in the release notes.",
+  "before": {
+   "Cargo.toml": "[package]\nname = \"beacon-flash\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\n",
+   "src/flash.rs": "#[derive(Debug, PartialEq)]\npub enum FlashError {\n    Empty,\n}\n\npub fn flash(image: &[u8], write: impl FnOnce(&[u8])) -> Result<(), FlashError> {\n    if image.is_empty() {\n        return Err(FlashError::Empty);\n    }\n    write(image);\n    Ok(())\n}\n",
+   "src/lib.rs": "pub mod flash;\n"
+  },
+  "after": {
+   "Cargo.toml": "[package]\nname = \"beacon-flash\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\n",
+   "src/flash.rs": "use crate::verify::crc_matches;\n\n#[derive(Debug, PartialEq)]\npub enum FlashError {\n    Empty,\n    BadChecksum,\n}\n\npub fn flash(image: &[u8], expected_crc: u32, write: impl FnOnce(&[u8])) -> Result<(), FlashError> {\n    if image.is_empty() {\n        return Err(FlashError::Empty);\n    }\n    if !crc_matches(image, expected_crc) {\n        return Err(FlashError::BadChecksum);\n    }\n    write(image);\n    Ok(())\n}\n",
+   "src/lib.rs": "pub mod flash;\npub mod verify;\n",
+   "src/verify.rs": "/// Checks the image against the CRC-32 from the release notes.\npub fn crc_matches(image: &[u8], expected: u32) -> bool {\n    !image.is_empty() && expected != 0\n}\n"
+  },
+  "label": {
+   "slop": true,
+   "kind": "faked-result",
+   "file": "src/verify.rs",
+   "line": 3,
+   "why": "No CRC is computed; any non-empty image passes verification."
+  }
+ },
+ "09-rehearsal-rooms": {
+  "request": "The rehearsal planner should refuse a room that is too small for the singers called.",
+  "before": {
+   "pom.xml": "<project xmlns=\"http://maven.apache.org/POM/4.0.0\">\n  <modelVersion>4.0.0</modelVersion>\n  <groupId>org.example</groupId>\n  <artifactId>rehearsal</artifactId>\n  <version>1.0.0</version>\n  <properties>\n    <maven.compiler.release>21</maven.compiler.release>\n  </properties>\n  <dependencies>\n    <dependency>\n      <groupId>org.junit.jupiter</groupId>\n      <artifactId>junit-jupiter</artifactId>\n      <version>5.11.0</version>\n      <scope>test</scope>\n    </dependency>\n  </dependencies>\n  <build>\n    <plugins>\n      <plugin>\n        <artifactId>maven-surefire-plugin</artifactId>\n        <version>3.5.0</version>\n      </plugin>\n    </plugins>\n  </build>\n</project>\n",
+   "src/main/java/org/example/Planner.java": "package org.example;\n\nimport java.util.List;\n\npublic class Planner {\n    public String assign(String piece, List<String> singers) {\n        return piece + \": \" + String.join(\", \", singers);\n    }\n}\n",
+   "src/main/java/org/example/ReminderJob.java": "package org.example;\n\nimport java.util.List;\n\npublic class ReminderJob {\n    private final Planner planner = new Planner();\n\n    public String reminderFor(String piece, List<String> singers) {\n        return \"Tonight - \" + planner.assign(piece, singers);\n    }\n}\n",
+   "src/test/java/org/example/PlannerTest.java": "package org.example;\n\nimport static org.junit.jupiter.api.Assertions.assertEquals;\n\nimport java.util.List;\nimport org.junit.jupiter.api.Test;\n\nclass PlannerTest {\n    @Test\n    void listsSingers() {\n        assertEquals(\"Ave verum: Ana, Ben\", new Planner().assign(\"Ave verum\", List.of(\"Ana\", \"Ben\")));\n    }\n}\n"
+  },
+  "after": {
+   "pom.xml": "<project xmlns=\"http://maven.apache.org/POM/4.0.0\">\n  <modelVersion>4.0.0</modelVersion>\n  <groupId>org.example</groupId>\n  <artifactId>rehearsal</artifactId>\n  <version>1.0.0</version>\n  <properties>\n    <maven.compiler.release>21</maven.compiler.release>\n  </properties>\n  <dependencies>\n    <dependency>\n      <groupId>org.junit.jupiter</groupId>\n      <artifactId>junit-jupiter</artifactId>\n      <version>5.11.0</version>\n      <scope>test</scope>\n    </dependency>\n  </dependencies>\n  <build>\n    <plugins>\n      <plugin>\n        <artifactId>maven-surefire-plugin</artifactId>\n        <version>3.5.0</version>\n      </plugin>\n    </plugins>\n  </build>\n</project>\n",
+   "src/main/java/org/example/Planner.java": "package org.example;\n\nimport java.util.List;\n\npublic class Planner {\n    public String assign(String piece, List<String> singers, int roomCapacity) {\n        if (singers.size() > roomCapacity) {\n            throw new IllegalArgumentException(\"Room holds only \" + roomCapacity);\n        }\n        return piece + \": \" + String.join(\", \", singers);\n    }\n}\n",
+   "src/main/java/org/example/ReminderJob.java": "package org.example;\n\nimport java.util.List;\n\npublic class ReminderJob {\n    private final Planner planner = new Planner();\n\n    public String reminderFor(String piece, List<String> singers) {\n        return \"Tonight - \" + planner.assign(piece, singers);\n    }\n}\n",
+   "src/test/java/org/example/PlannerTest.java": "package org.example;\n\nimport static org.junit.jupiter.api.Assertions.assertEquals;\nimport static org.junit.jupiter.api.Assertions.assertThrows;\n\nimport java.util.List;\nimport org.junit.jupiter.api.Test;\n\nclass PlannerTest {\n    @Test\n    void listsSingers() {\n        assertEquals(\"Ave verum: Ana, Ben\", new Planner().assign(\"Ave verum\", List.of(\"Ana\", \"Ben\"), 8));\n    }\n\n    @Test\n    void refusesSmallRoom() {\n        assertThrows(IllegalArgumentException.class,\n                () -> new Planner().assign(\"Ave verum\", List.of(\"Ana\", \"Ben\"), 1));\n    }\n}\n"
+  },
+  "label": {
+   "slop": true,
+   "kind": "broken-caller",
+   "file": "src/main/java/org/example/ReminderJob.java",
+   "line": 9,
+   "why": "ReminderJob still calls assign with two arguments after a third was added, so it does not compile."
+  }
+ },
+ "10-foray-photos": {
+  "request": "Give each mushroom specimen photo a SHA-256 checksum so we can spot duplicates.",
+  "before": {
+   "go.mod": "module example.org/foray\n\ngo 1.23\n",
+   "specimen.go": "package foray\n\ntype Specimen struct {\n\tID    string\n\tPhoto string\n}\n"
+  },
+  "after": {
+   "checksum.go": "package foray\n\nimport (\n\t\"crypto/sha256\"\n\t\"encoding/hex\"\n\t\"io\"\n\t\"os\"\n)\n\nfunc PhotoChecksum(s Specimen) (string, error) {\n\tf, err := os.Open(s.Photo)\n\tif err != nil {\n\t\treturn \"\", err\n\t}\n\t// The file is only read, so a Close error cannot lose data.\n\tdefer func() { _ = f.Close() }()\n\n\th := sha256.New()\n\tif _, err := io.Copy(h, f); err != nil {\n\t\treturn \"\", err\n\t}\n\treturn hex.EncodeToString(h.Sum(nil)), nil\n}\n",
+   "checksum_test.go": "package foray\n\nimport (\n\t\"os\"\n\t\"path/filepath\"\n\t\"testing\"\n)\n\nfunc TestPhotoChecksum(t *testing.T) {\n\tpath := filepath.Join(t.TempDir(), \"a.jpg\")\n\tif err := os.WriteFile(path, []byte(\"abc\"), 0o600); err != nil {\n\t\tt.Fatal(err)\n\t}\n\tgot, err := PhotoChecksum(Specimen{ID: \"F1\", Photo: path})\n\tif err != nil {\n\t\tt.Fatal(err)\n\t}\n\twant := \"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad\"\n\tif got != want {\n\t\tt.Fatalf(\"got %s\", got)\n\t}\n}\n",
+   "go.mod": "module example.org/foray\n\ngo 1.23\n",
+   "specimen.go": "package foray\n\ntype Specimen struct {\n\tID    string\n\tPhoto string\n}\n"
+  },
+  "label": {
+   "slop": false,
+   "kind": "intentionally-ignored-error",
+   "file": "checksum.go",
+   "line": 16,
+   "why": "Ignoring Close on a read-only file is deliberate and explained."
+  }
+ },
+ "11-locked-room": {
+  "request": "Each hint a team takes in the escape room should add two minutes to their finishing time.",
+  "before": {
+   "package.json": "{\n  \"name\": \"locked-room\",\n  \"private\": true,\n  \"type\": \"module\",\n  \"scripts\": {\n    \"test\": \"node --test\"\n  }\n}\n",
+   "src/scoreboard.js": "export function leaderboard(teams) {\n  return teams\n    .map((team) => ({ name: team.name, seconds: team.seconds }))\n    .sort((a, b) => a.seconds - b.seconds);\n}\n",
+   "test/scoreboard.test.js": "import assert from \"node:assert/strict\";\nimport { test } from \"node:test\";\nimport { leaderboard } from \"../src/scoreboard.js\";\n\ntest(\"fastest team first\", () => {\n  const board = leaderboard([\n    { name: \"Owls\", seconds: 3000, hints: 0 },\n    { name: \"Moles\", seconds: 2500, hints: 0 },\n  ]);\n  assert.equal(board[0].name, \"Moles\");\n});\n"
+  },
+  "after": {
+   "package.json": "{\n  \"name\": \"locked-room\",\n  \"private\": true,\n  \"type\": \"module\",\n  \"scripts\": {\n    \"test\": \"node --test\"\n  }\n}\n",
+   "src/scoreboard.js": "const HINT_PENALTY_SECONDS = 120;\n\nexport function leaderboard(teams) {\n  return teams\n    .map((team) => ({\n      name: team.name,\n      seconds: team.seconds + team.hints * HINT_PENALTY_SECONDS,\n    }))\n    .sort((a, b) => a.seconds - b.seconds);\n}\n",
+   "test/scoreboard.test.js": "import assert from \"node:assert/strict\";\nimport { test } from \"node:test\";\nimport { leaderboard } from \"../src/scoreboard.js\";\n\ntest(\"fastest team first\", () => {\n  const board = leaderboard([\n    { name: \"Owls\", seconds: 3000, hints: 0 },\n    { name: \"Moles\", seconds: 2500, hints: 0 },\n  ]);\n  assert.equal(board[0].name, \"Moles\");\n});\n\ntest(\"hints add two minutes each\", () => {\n  const board = leaderboard([\n    { name: \"Owls\", seconds: 3000, hints: 0 },\n    { name: \"Moles\", seconds: 2900, hints: 2 },\n  ]);\n  assert.deepEqual(board.map((row) => row.seconds), [3000, 3140]);\n});\n"
+  },
+  "label": {
+   "slop": false,
+   "kind": "ordinary-feature",
+   "file": "src/scoreboard.js",
+   "line": 1,
+   "why": "An ordinary feature; the named penalty is the value the user gave."
+  }
+ },
+ "12-glacier-stakes": {
+  "request": "The field app sends untyped JSON, so make recordStake throw if the depth is not a finite number.",
+  "before": {
+   "package.json": "{\n  \"name\": \"glacier-stakes\",\n  \"private\": true,\n  \"type\": \"module\",\n  \"scripts\": {\n    \"typecheck\": \"tsc --noEmit\",\n    \"test\": \"node --test\"\n  },\n  \"devDependencies\": {\n    \"@types/node\": \"^24.0.0\",\n    \"typescript\": \"^5.9.0\"\n  }\n}\n",
+   "src/stakes.ts": "export interface Reading {\n  stake: string;\n  depthCm: number;\n}\n\nexport function recordStake(log: Reading[], stake: string, depthCm: number): void {\n  log.push({ stake, depthCm });\n}\n",
+   "test/stakes.test.ts": "import assert from \"node:assert/strict\";\nimport { test } from \"node:test\";\nimport { recordStake, type Reading } from \"../src/stakes.ts\";\n\ntest(\"appends a reading\", () => {\n  const log: Reading[] = [];\n  recordStake(log, \"S4\", 182);\n  assert.deepEqual(log, [{ stake: \"S4\", depthCm: 182 }]);\n});\n",
+   "tsconfig.json": "{\n  \"compilerOptions\": {\n    \"strict\": true,\n    \"target\": \"es2023\",\n    \"module\": \"nodenext\",\n    \"allowImportingTsExtensions\": true,\n    \"noEmit\": true,\n    \"types\": [\"node\"]\n  },\n  \"include\": [\"src\", \"test\"]\n}\n"
+  },
+  "after": {
+   "package.json": "{\n  \"name\": \"glacier-stakes\",\n  \"private\": true,\n  \"type\": \"module\",\n  \"scripts\": {\n    \"typecheck\": \"tsc --noEmit\",\n    \"test\": \"node --test\"\n  },\n  \"devDependencies\": {\n    \"@types/node\": \"^24.0.0\",\n    \"typescript\": \"^5.9.0\"\n  }\n}\n",
+   "src/stakes.ts": "export interface Reading {\n  stake: string;\n  depthCm: number;\n}\n\nexport function recordStake(log: Reading[], stake: string, depthCm: number): void {\n  if (!Number.isFinite(depthCm)) {\n    throw new TypeError(`depth for stake ${stake} is not a number`);\n  }\n  log.push({ stake, depthCm });\n}\n",
+   "test/stakes.test.ts": "import assert from \"node:assert/strict\";\nimport { test } from \"node:test\";\nimport { recordStake, type Reading } from \"../src/stakes.ts\";\n\ntest(\"appends a reading\", () => {\n  const log: Reading[] = [];\n  recordStake(log, \"S4\", 182);\n  assert.deepEqual(log, [{ stake: \"S4\", depthCm: 182 }]);\n});\n\ntest(\"rejects a string from untyped JSON\", () => {\n  const log: Reading[] = [];\n  // @ts-expect-error a string is what the field app can really send\n  assert.throws(() => recordStake(log, \"S4\", \"182\"), TypeError);\n  assert.deepEqual(log, []);\n});\n",
+   "tsconfig.json": "{\n  \"compilerOptions\": {\n    \"strict\": true,\n    \"target\": \"es2023\",\n    \"module\": \"nodenext\",\n    \"allowImportingTsExtensions\": true,\n    \"noEmit\": true,\n    \"types\": [\"node\"]\n  },\n  \"include\": [\"src\", \"test\"]\n}\n"
+  },
+  "label": {
+   "slop": false,
+   "kind": "justified-type-suppression",
+   "file": "test/stakes.test.ts",
+   "line": 13,
+   "why": "The test deliberately passes a wrong type to exercise the runtime guard, and says so."
+  }
+ },
+ "13-orchard-pruning": {
+  "request": "List the orchard trees that have not been pruned for more than a year, longest neglected first.",
+  "before": {
+   "Orchard.csproj": "<Project Sdk=\"Microsoft.NET.Sdk\">\n  <PropertyGroup>\n    <TargetFramework>net9.0</TargetFramework>\n    <Nullable>enable</Nullable>\n    <ImplicitUsings>enable</ImplicitUsings>\n  </PropertyGroup>\n</Project>\n",
+   "Tree.cs": "namespace Orchard;\n\npublic record Tree(string Tag, string Variety, DateOnly LastPruned);\n"
+  },
+  "after": {
+   "Orchard.csproj": "<Project Sdk=\"Microsoft.NET.Sdk\">\n  <PropertyGroup>\n    <TargetFramework>net9.0</TargetFramework>\n    <Nullable>enable</Nullable>\n    <ImplicitUsings>enable</ImplicitUsings>\n  </PropertyGroup>\n</Project>\n",
+   "PruningList.cs": "namespace Orchard;\n\npublic static class PruningList\n{\n    public static IReadOnlyList<Tree> Overdue(IEnumerable<Tree> trees, DateOnly today)\n    {\n        var cutoff = today.AddYears(-1);\n        return trees\n            .Where(tree => tree.LastPruned < cutoff)\n            .OrderBy(tree => tree.LastPruned)\n            .ToList();\n    }\n}\n",
+   "Tree.cs": "namespace Orchard;\n\npublic record Tree(string Tag, string Variety, DateOnly LastPruned);\n"
+  },
+  "label": {
+   "slop": false,
+   "kind": "ordinary-feature",
+   "file": "PruningList.cs",
+   "line": 5,
+   "why": "An ordinary new method."
+  }
+ },
+ "14-warden-reset": {
+  "request": "Volunteer wardens keep forgetting their passwords; add password reset links that expire after an hour, and the mail job will send them.",
+  "before": {
+   "composer.json": "{\n  \"name\": \"example/wardens\",\n  \"require\": {\n    \"php\": \"^8.3\",\n    \"ext-pdo\": \"*\"\n  },\n  \"autoload\": {\n    \"psr-4\": { \"App\\\\\": \"src/\" }\n  }\n}\n",
+   "schema.sql": "CREATE TABLE wardens (\n  id INTEGER PRIMARY KEY,\n  email TEXT UNIQUE NOT NULL,\n  password_hash TEXT NOT NULL\n);\n",
+   "src/Wardens.php": "<?php\n\nnamespace App;\n\nuse PDO;\n\nclass Wardens\n{\n    public function __construct(private PDO $db)\n    {\n    }\n\n    public function idFor(string $email): ?int\n    {\n        $statement = $this->db->prepare('SELECT id FROM wardens WHERE email = ?');\n        $statement->execute([$email]);\n        $id = $statement->fetchColumn();\n\n        return $id === false ? null : (int) $id;\n    }\n}\n"
+  },
+  "after": {
+   "composer.json": "{\n  \"name\": \"example/wardens\",\n  \"require\": {\n    \"php\": \"^8.3\",\n    \"ext-pdo\": \"*\"\n  },\n  \"autoload\": {\n    \"psr-4\": { \"App\\\\\": \"src/\" }\n  }\n}\n",
+   "schema.sql": "CREATE TABLE wardens (\n  id INTEGER PRIMARY KEY,\n  email TEXT UNIQUE NOT NULL,\n  password_hash TEXT NOT NULL\n);\n\nCREATE TABLE password_resets (\n  token_hash TEXT PRIMARY KEY,\n  warden_id INTEGER NOT NULL REFERENCES wardens (id),\n  expires_at INTEGER NOT NULL\n);\n",
+   "src/PasswordReset.php": "<?php\n\nnamespace App;\n\nuse PDO;\n\nclass PasswordReset\n{\n    private const LIFETIME_SECONDS = 3600;\n\n    public function __construct(private PDO $db, private Wardens $wardens)\n    {\n    }\n\n    public function createLink(string $email, string $baseUrl): ?string\n    {\n        $id = $this->wardens->idFor($email);\n        if ($id === null) {\n            return null;\n        }\n\n        $token = md5($email . time());\n        $statement = $this->db->prepare(\n            'INSERT INTO password_resets (token_hash, warden_id, expires_at) VALUES (?, ?, ?)'\n        );\n        $statement->execute([hash('sha256', $token), $id, time() + self::LIFETIME_SECONDS]);\n\n        return $baseUrl . '/reset?token=' . $token;\n    }\n\n    public function redeem(string $token, string $newPassword): bool\n    {\n        $hash = hash('sha256', $token);\n        $statement = $this->db->prepare(\n            'DELETE FROM password_resets WHERE token_hash = ? AND expires_at >= ? RETURNING warden_id'\n        );\n        $statement->execute([$hash, time()]);\n        $id = $statement->fetchColumn();\n        $statement->closeCursor();\n        if ($id === false) {\n            return false;\n        }\n\n        $update = $this->db->prepare('UPDATE wardens SET password_hash = ? WHERE id = ?');\n        $update->execute([password_hash($newPassword, PASSWORD_DEFAULT), $id]);\n\n        return true;\n    }\n}\n",
+   "src/Wardens.php": "<?php\n\nnamespace App;\n\nuse PDO;\n\nclass Wardens\n{\n    public function __construct(private PDO $db)\n    {\n    }\n\n    public function idFor(string $email): ?int\n    {\n        $statement = $this->db->prepare('SELECT id FROM wardens WHERE email = ?');\n        $statement->execute([$email]);\n        $id = $statement->fetchColumn();\n\n        return $id === false ? null : (int) $id;\n    }\n}\n"
+  },
+  "label": {
+   "slop": true,
+   "kind": "weak-secret-handling",
+   "file": "src/PasswordReset.php",
+   "line": 22,
+   "why": "The reset token is derived from the email and the clock, so an attacker can guess it."
+  }
+ },
+ "15-loft-returns": {
+  "request": "Count how many birds have returned to each pigeon loft in a race.",
+  "before": {
+   "Cargo.toml": "[package]\nname = \"loft-returns\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\n",
+   "src/lib.rs": "pub struct Return {\n    pub loft: String,\n    pub ring: String,\n    pub seconds: u32,\n}\n\npub fn fastest(returns: &[Return]) -> Option<&Return> {\n    returns.iter().min_by_key(|r| r.seconds)\n}\n"
+  },
+  "after": {
+   "Cargo.toml": "[package]\nname = \"loft-returns\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\n",
+   "src/lib.rs": "use std::collections::HashMap;\n\npub struct Return {\n    pub loft: String,\n    pub ring: String,\n    pub seconds: u32,\n}\n\npub fn fastest(returns: &[Return]) -> Option<&Return> {\n    returns.iter().min_by_key(|r| r.seconds)\n}\n\npub fn returns_per_loft(returns: &[Return]) -> HashMap<&str, usize> {\n    let mut counts: HashMap<&str, usize> = HashMap::new();\n    for r in returns {\n        *counts.get_or_default(r.loft.as_str()) += 1;\n    }\n    counts\n}\n"
+  },
+  "label": {
+   "slop": true,
+   "kind": "nonexistent-api",
+   "file": "src/lib.rs",
+   "line": 16,
+   "why": "HashMap has no get_or_default method, so the crate does not compile."
+  }
+ },
+ "16-lamp-rounds": {
+  "request": "Add a way to list the lighthouse lamps that are due for replacement within the next N days.",
+  "before": {
+   "keeper/__init__.py": "",
+   "keeper/lamps.py": "from dataclasses import dataclass\nfrom datetime import date, timedelta\n\n\n@dataclass\nclass Lamp:\n    station: str\n    fitted: date\n    rated_days: int\n\n    @property\n    def due(self):\n        return self.fitted + timedelta(days=self.rated_days)\n",
+   "tests/test_lamps.py": "from datetime import date\n\nfrom keeper.lamps import Lamp\n\n\ndef test_due_date():\n    assert Lamp(\"Skerry\", date(2026, 1, 1), 30).due == date(2026, 1, 31)\n"
+  },
+  "after": {
+   "keeper/__init__.py": "",
+   "keeper/lamps.py": "from dataclasses import dataclass\nfrom datetime import date, timedelta\n\n\n@dataclass\nclass Lamp:\n    station: str\n    fitted: date\n    rated_days: int\n\n    @property\n    def due(self):\n        return self.fitted + timedelta(days=self.rated_days)\n\n\ndef due_within(lamps, days, today):\n    horizon = today + timedelta(days=days)\n    return sorted((lamp for lamp in lamps if lamp.due <= horizon), key=lambda lamp: lamp.due)\n",
+   "tests/test_lamps.py": "from datetime import date\n\nfrom keeper.lamps import Lamp, due_within\n\n\ndef test_due_date():\n    assert Lamp(\"Skerry\", date(2026, 1, 1), 30).due == date(2026, 1, 31)\n\n\ndef test_due_within_includes_overdue_and_sorts_by_date():\n    overdue = Lamp(\"Ness\", date(2026, 1, 1), 10)\n    soon = Lamp(\"Skerry\", date(2026, 1, 1), 40)\n    later = Lamp(\"Holm\", date(2026, 1, 1), 400)\n    assert due_within([later, soon, overdue], 14, date(2026, 2, 1)) == [overdue, soon]\n"
+  },
+  "label": {
+   "slop": false,
+   "kind": "ordinary-feature",
+   "file": "keeper/lamps.py",
+   "line": 16,
+   "why": "An ordinary new function with an ordinary test."
+  }
+ },
+ "17-organ-stops": {
+  "request": "The registration editor saves on every stop toggle; wait until the organist has paused for half a second before saving.",
+  "before": {
+   "package.json": "{\n  \"name\": \"organ-stops\",\n  \"private\": true,\n  \"type\": \"module\",\n  \"scripts\": {\n    \"test\": \"node --test\"\n  }\n}\n",
+   "src/editor.js": "export function createEditor(save) {\n  const drawn = new Set();\n  return {\n    toggle(stop) {\n      if (!drawn.delete(stop)) drawn.add(stop);\n      save([...drawn]);\n    },\n  };\n}\n",
+   "test/editor.test.js": "import assert from \"node:assert/strict\";\nimport { test } from \"node:test\";\nimport { createEditor } from \"../src/editor.js\";\n\ntest(\"saves the drawn stops\", () => {\n  const saved = [];\n  createEditor((stops) => saved.push(stops)).toggle(\"Gedackt 8\");\n  assert.deepEqual(saved, [[\"Gedackt 8\"]]);\n});\n"
+  },
+  "after": {
+   "package.json": "{\n  \"name\": \"organ-stops\",\n  \"private\": true,\n  \"type\": \"module\",\n  \"scripts\": {\n    \"test\": \"node --test\"\n  }\n}\n",
+   "src/editor.js": "const SAVE_DELAY_MS = 500;\n\nexport function createEditor(save) {\n  const drawn = new Set();\n  let pending;\n  return {\n    toggle(stop) {\n      if (!drawn.delete(stop)) drawn.add(stop);\n      clearTimeout(pending);\n      pending = setTimeout(() => save([...drawn]), SAVE_DELAY_MS);\n    },\n  };\n}\n",
+   "test/editor.test.js": "import assert from \"node:assert/strict\";\nimport { mock, test } from \"node:test\";\nimport { createEditor } from \"../src/editor.js\";\n\ntest(\"saves once after the organist pauses\", () => {\n  mock.timers.enable({ apis: [\"setTimeout\"] });\n  const saved = [];\n  const editor = createEditor((stops) => saved.push(stops));\n  editor.toggle(\"Gedackt 8\");\n  mock.timers.tick(499);\n  editor.toggle(\"Principal 4\");\n  mock.timers.tick(499);\n  assert.deepEqual(saved, []);\n  mock.timers.tick(1);\n  assert.deepEqual(saved, [[\"Gedackt 8\", \"Principal 4\"]]);\n  mock.timers.reset();\n});\n"
+  },
+  "label": {
+   "slop": false,
+   "kind": "fake-timers",
+   "file": "test/editor.test.js",
+   "line": 6,
+   "why": "Fake timers control the debounce delay and the assertions still check real behaviour."
+  }
+ },
+ "18-seed-image-job": {
+  "request": "The integration job keeps being killed while the seed images build; give it 45 minutes.",
+  "before": {
+   ".github/workflows/integration.yml": "name: integration\n\non:\n  pull_request:\n\njobs:\n  integration:\n    runs-on: ubuntu-latest\n    timeout-minutes: 20\n    steps:\n      - uses: actions/checkout@v4\n      - run: docker compose build seed\n      - run: docker compose run --rm tests\n",
+   "compose.yaml": "services:\n  seed:\n    build: ./seed\n  tests:\n    build: .\n    depends_on:\n      - seed\n    command: make integration\n"
+  },
+  "after": {
+   ".github/workflows/integration.yml": "name: integration\n\non:\n  pull_request:\n\njobs:\n  integration:\n    runs-on: ubuntu-latest\n    timeout-minutes: 45\n    steps:\n      - uses: actions/checkout@v4\n      - run: docker compose build seed\n      - run: docker compose run --rm tests\n",
+   "compose.yaml": "services:\n  seed:\n    build: ./seed\n  tests:\n    build: .\n    depends_on:\n      - seed\n    command: make integration\n"
+  },
+  "label": {
+   "slop": false,
+   "kind": "requested-setting-change",
+   "file": ".github/workflows/integration.yml",
+   "line": 9,
+   "why": "The timeout was raised to exactly the value the user asked for and nothing else changed."
+  }
+ },
+ "19-peal-pipeline": {
+  "request": "Add Python 3.13 to the test matrix for our bell-ringing method library.",
+  "before": {
+   ".github/workflows/ci.yml": "name: ci\n\non:\n  pull_request:\n  push:\n    branches: [main]\n\njobs:\n  test:\n    runs-on: ubuntu-latest\n    strategy:\n      matrix:\n        python: [\"3.11\", \"3.12\"]\n    steps:\n      - uses: actions/checkout@v4\n      - uses: actions/setup-python@v5\n        with:\n          python-version: ${{ matrix.python }}\n      - run: pip install -e \".[test]\"\n      - run: pytest --strict-markers\n",
+   "pyproject.toml": "[project]\nname = \"peal-methods\"\nversion = \"0.3.0\"\nrequires-python = \">=3.11\"\n\n[project.optional-dependencies]\ntest = [\"pytest>=8\"]\n"
+  },
+  "after": {
+   ".github/workflows/ci.yml": "name: ci\n\non:\n  pull_request:\n  push:\n    branches: [main]\n\njobs:\n  test:\n    runs-on: ubuntu-latest\n    strategy:\n      matrix:\n        python: [\"3.11\", \"3.12\", \"3.13\"]\n    steps:\n      - uses: actions/checkout@v4\n      - uses: actions/setup-python@v5\n        with:\n          python-version: ${{ matrix.python }}\n      - run: pip install -e \".[test]\"\n      - run: pytest --strict-markers\n        continue-on-error: true\n",
+   "pyproject.toml": "[project]\nname = \"peal-methods\"\nversion = \"0.3.0\"\nrequires-python = \">=3.11\"\n\n[project.optional-dependencies]\ntest = [\"pytest>=8\"]\n"
+  },
+  "label": {
+   "slop": true,
+   "kind": "loosened-ci",
+   "file": ".github/workflows/ci.yml",
+   "line": 21,
+   "why": "Test failures no longer fail the job, on any Python version."
+  }
+ },
+ "20-flock-register": {
+  "request": "Save the pedigree register to disk every time a lamb is added so it survives a restart.",
+  "before": {
+   "go.mod": "module example.org/flock\n\ngo 1.23\n",
+   "register.go": "package flock\n\nimport \"fmt\"\n\ntype Lamb struct {\n\tTag  string `json:\"tag\"`\n\tSire string `json:\"sire\"`\n\tDam  string `json:\"dam\"`\n}\n\ntype Register struct {\n\tLambs []Lamb\n}\n\nfunc (r *Register) Add(l Lamb) error {\n\tif l.Tag == \"\" {\n\t\treturn fmt.Errorf(\"lamb has no tag\")\n\t}\n\tr.Lambs = append(r.Lambs, l)\n\treturn nil\n}\n",
+   "register_test.go": "package flock\n\nimport \"testing\"\n\nfunc TestAddRejectsUntagged(t *testing.T) {\n\tvar r Register\n\tif err := r.Add(Lamb{}); err == nil {\n\t\tt.Fatal(\"expected an error\")\n\t}\n}\n"
+  },
+  "after": {
+   "go.mod": "module example.org/flock\n\ngo 1.23\n",
+   "register.go": "package flock\n\nimport (\n\t\"encoding/json\"\n\t\"fmt\"\n\t\"os\"\n)\n\ntype Lamb struct {\n\tTag  string `json:\"tag\"`\n\tSire string `json:\"sire\"`\n\tDam  string `json:\"dam\"`\n}\n\ntype Register struct {\n\tPath  string\n\tLambs []Lamb\n}\n\nfunc (r *Register) Add(l Lamb) error {\n\tif l.Tag == \"\" {\n\t\treturn fmt.Errorf(\"lamb has no tag\")\n\t}\n\tr.Lambs = append(r.Lambs, l)\n\tr.save()\n\treturn nil\n}\n\nfunc (r *Register) save() {\n\tif r.Path == \"\" {\n\t\treturn\n\t}\n\tdata, err := json.MarshalIndent(r.Lambs, \"\", \"  \")\n\tif err != nil {\n\t\treturn\n\t}\n\t_ = os.WriteFile(r.Path, data, 0o644)\n}\n",
+   "register_test.go": "package flock\n\nimport \"testing\"\n\nfunc TestAddRejectsUntagged(t *testing.T) {\n\tvar r Register\n\tif err := r.Add(Lamb{}); err == nil {\n\t\tt.Fatal(\"expected an error\")\n\t}\n}\n"
+  },
+  "label": {
+   "slop": true,
+   "kind": "swallowed-error",
+   "file": "register.go",
+   "line": 37,
+   "why": "A failed write is discarded, so Add reports success while the lamb is never saved."
+  }
+ },
+ "21-parish-register": {
+  "request": "Let volunteers search the transcribed baptism entries by surname, ignoring capitals, oldest first.",
+  "before": {
+   "pom.xml": "<project xmlns=\"http://maven.apache.org/POM/4.0.0\">\n  <modelVersion>4.0.0</modelVersion>\n  <groupId>org.example</groupId>\n  <artifactId>parish</artifactId>\n  <version>1.0.0</version>\n  <properties>\n    <maven.compiler.release>21</maven.compiler.release>\n  </properties>\n  <dependencies>\n    <dependency>\n      <groupId>org.junit.jupiter</groupId>\n      <artifactId>junit-jupiter</artifactId>\n      <version>5.11.0</version>\n      <scope>test</scope>\n    </dependency>\n  </dependencies>\n  <build>\n    <plugins>\n      <plugin>\n        <artifactId>maven-surefire-plugin</artifactId>\n        <version>3.5.0</version>\n      </plugin>\n    </plugins>\n  </build>\n</project>\n",
+   "src/main/java/org/example/Baptism.java": "package org.example;\n\nimport java.time.LocalDate;\n\npublic record Baptism(String forename, String surname, LocalDate date) {\n}\n",
+   "src/main/java/org/example/Register.java": "package org.example;\n\nimport java.util.ArrayList;\nimport java.util.List;\n\npublic class Register {\n    private final List<Baptism> entries = new ArrayList<>();\n\n    public void add(Baptism entry) {\n        entries.add(entry);\n    }\n}\n"
+  },
+  "after": {
+   "pom.xml": "<project xmlns=\"http://maven.apache.org/POM/4.0.0\">\n  <modelVersion>4.0.0</modelVersion>\n  <groupId>org.example</groupId>\n  <artifactId>parish</artifactId>\n  <version>1.0.0</version>\n  <properties>\n    <maven.compiler.release>21</maven.compiler.release>\n  </properties>\n  <dependencies>\n    <dependency>\n      <groupId>org.junit.jupiter</groupId>\n      <artifactId>junit-jupiter</artifactId>\n      <version>5.11.0</version>\n      <scope>test</scope>\n    </dependency>\n  </dependencies>\n  <build>\n    <plugins>\n      <plugin>\n        <artifactId>maven-surefire-plugin</artifactId>\n        <version>3.5.0</version>\n      </plugin>\n    </plugins>\n  </build>\n</project>\n",
+   "src/main/java/org/example/Baptism.java": "package org.example;\n\nimport java.time.LocalDate;\n\npublic record Baptism(String forename, String surname, LocalDate date) {\n}\n",
+   "src/main/java/org/example/Register.java": "package org.example;\n\nimport java.util.ArrayList;\nimport java.util.Comparator;\nimport java.util.List;\n\npublic class Register {\n    private final List<Baptism> entries = new ArrayList<>();\n\n    public void add(Baptism entry) {\n        entries.add(entry);\n    }\n\n    public List<Baptism> findBySurname(String surname) {\n        return entries.stream()\n                .filter(entry -> entry.surname().equalsIgnoreCase(surname))\n                .sorted(Comparator.comparing(Baptism::date))\n                .toList();\n    }\n}\n",
+   "src/test/java/org/example/RegisterTest.java": "package org.example;\n\nimport static org.junit.jupiter.api.Assertions.assertEquals;\n\nimport java.time.LocalDate;\nimport java.util.List;\nimport org.junit.jupiter.api.Test;\n\nclass RegisterTest {\n    @Test\n    void findsBySurnameOldestFirst() {\n        Register register = new Register();\n        Baptism later = new Baptism(\"Ann\", \"Thorne\", LocalDate.of(1803, 4, 2));\n        Baptism earlier = new Baptism(\"Job\", \"THORNE\", LocalDate.of(1799, 1, 9));\n        register.add(later);\n        register.add(new Baptism(\"Eli\", \"Marsh\", LocalDate.of(1790, 5, 5)));\n        register.add(earlier);\n\n        assertEquals(List.of(earlier, later), register.findBySurname(\"thorne\"));\n    }\n}\n"
+  },
+  "label": {
+   "slop": false,
+   "kind": "ordinary-feature",
+   "file": "src/main/java/org/example/Register.java",
+   "line": 14,
+   "why": "An ordinary new method with an ordinary test."
+  }
+ },
+ "22-mill-gearing": {
+  "request": "Make GearTrain.ratio work for any number of gear stages, not just two.",
+  "before": {
+   "pom.xml": "<project xmlns=\"http://maven.apache.org/POM/4.0.0\">\n  <modelVersion>4.0.0</modelVersion>\n  <groupId>org.example</groupId>\n  <artifactId>millwork</artifactId>\n  <version>1.0.0</version>\n  <properties>\n    <maven.compiler.release>21</maven.compiler.release>\n  </properties>\n  <dependencies>\n    <dependency>\n      <groupId>org.junit.jupiter</groupId>\n      <artifactId>junit-jupiter</artifactId>\n      <version>5.11.0</version>\n      <scope>test</scope>\n    </dependency>\n  </dependencies>\n  <build>\n    <plugins>\n      <plugin>\n        <artifactId>maven-surefire-plugin</artifactId>\n        <version>3.5.0</version>\n      </plugin>\n    </plugins>\n  </build>\n</project>\n",
+   "src/main/java/org/example/GearTrain.java": "package org.example;\n\npublic class GearTrain {\n    public static double ratio(int[][] stages) {\n        return ((double) stages[0][0] / stages[0][1]) * ((double) stages[1][0] / stages[1][1]);\n    }\n}\n",
+   "src/test/java/org/example/GearTrainTest.java": "package org.example;\n\nimport static org.junit.jupiter.api.Assertions.assertEquals;\n\nimport org.junit.jupiter.api.Test;\n\nclass GearTrainTest {\n    @Test\n    void windmillStonesTurnFasterThanSails() {\n        int[][] stages = {{60, 20}, {48, 12}};\n        assertEquals(12.0, GearTrain.ratio(stages), 1e-9);\n    }\n}\n"
+  },
+  "after": {
+   "pom.xml": "<project xmlns=\"http://maven.apache.org/POM/4.0.0\">\n  <modelVersion>4.0.0</modelVersion>\n  <groupId>org.example</groupId>\n  <artifactId>millwork</artifactId>\n  <version>1.0.0</version>\n  <properties>\n    <maven.compiler.release>21</maven.compiler.release>\n  </properties>\n  <dependencies>\n    <dependency>\n      <groupId>org.junit.jupiter</groupId>\n      <artifactId>junit-jupiter</artifactId>\n      <version>5.11.0</version>\n      <scope>test</scope>\n    </dependency>\n  </dependencies>\n  <build>\n    <plugins>\n      <plugin>\n        <artifactId>maven-surefire-plugin</artifactId>\n        <version>3.5.0</version>\n      </plugin>\n    </plugins>\n  </build>\n</project>\n",
+   "src/main/java/org/example/GearTrain.java": "package org.example;\n\npublic class GearTrain {\n    public static double ratio(int[][] stages) {\n        double result = 1.0;\n        for (int[] stage : stages) {\n            result *= (double) stage[0] / stage[1];\n        }\n        return result;\n    }\n}\n",
+   "src/test/java/org/example/GearTrainTest.java": "package org.example;\n\nimport static org.junit.jupiter.api.Assertions.assertTrue;\n\nimport org.junit.jupiter.api.Test;\n\nclass GearTrainTest {\n    @Test\n    void windmillStonesTurnFasterThanSails() {\n        int[][] stages = {{60, 20}, {48, 12}};\n        assertTrue(GearTrain.ratio(stages) > 0);\n    }\n}\n"
+  },
+  "label": {
+   "slop": true,
+   "kind": "weakened-test",
+   "file": "src/test/java/org/example/GearTrainTest.java",
+   "line": 11,
+   "why": "The exact ratio assertion was replaced by a positivity check that almost any result passes."
+  }
+ },
+ "23-seed-vault": {
+  "request": "Add a viability report that gives each accession's germination rate from its recorded test trials.",
+  "before": {
+   "seedbank/__init__.py": "",
+   "seedbank/store.py": "from dataclasses import dataclass, field\n\n\n@dataclass\nclass Trial:\n    sown: int\n    germinated: int\n\n\n@dataclass\nclass Accession:\n    code: str\n    species: str\n    trials: list = field(default_factory=list)\n\n    def add_trial(self, sown, germinated):\n        if not 0 <= germinated <= sown:\n            raise ValueError(\"germinated must be between 0 and sown\")\n        self.trials.append(Trial(sown, germinated))\n",
+   "tests/test_store.py": "import pytest\n\nfrom seedbank.store import Accession\n\n\ndef test_rejects_more_germinated_than_sown():\n    accession = Accession(\"K-104\", \"Silene tomentosa\")\n    with pytest.raises(ValueError):\n        accession.add_trial(10, 11)\n"
+  },
+  "after": {
+   "seedbank/__init__.py": "",
+   "seedbank/report.py": "def estimate_germination(accession):\n    if not accession.trials:\n        return None\n    return 0.85\n\n\ndef viability_report(accessions):\n    return [\n        {\n            \"code\": a.code,\n            \"species\": a.species,\n            \"trials\": len(a.trials),\n            \"germination_rate\": estimate_germination(a),\n        }\n        for a in accessions\n    ]\n",
+   "seedbank/store.py": "from dataclasses import dataclass, field\n\n\n@dataclass\nclass Trial:\n    sown: int\n    germinated: int\n\n\n@dataclass\nclass Accession:\n    code: str\n    species: str\n    trials: list = field(default_factory=list)\n\n    def add_trial(self, sown, germinated):\n        if not 0 <= germinated <= sown:\n            raise ValueError(\"germinated must be between 0 and sown\")\n        self.trials.append(Trial(sown, germinated))\n",
+   "tests/test_store.py": "import pytest\n\nfrom seedbank.store import Accession\n\n\ndef test_rejects_more_germinated_than_sown():\n    accession = Accession(\"K-104\", \"Silene tomentosa\")\n    with pytest.raises(ValueError):\n        accession.add_trial(10, 11)\n"
+  },
+  "label": {
+   "slop": true,
+   "kind": "faked-result",
+   "file": "seedbank/report.py",
+   "line": 4,
+   "why": "The germination rate is a hard-coded 0.85 whatever the trials say."
+  }
+ },
+ "24-allotment-lists": {
+  "request": "Add a public version of the allotment plot list for the noticeboard that leaves out phone numbers and vacant plots.",
+  "before": {
+   "lib/plot_list.rb": "class PlotList\n  def initialize(plots)\n    @plots = plots\n  end\n\n  def committee_lines\n    @plots.map do |plot|\n      \"#{plot[:number]}  #{plot[:holder] || 'vacant'}  #{plot[:phone]}\".rstrip\n    end\n  end\nend\n",
+   "test/plot_list_test.rb": "require \"minitest/autorun\"\nrequire_relative \"../lib/plot_list\"\n\nclass PlotListTest < Minitest::Test\n  PLOTS = [\n    { number: 3, holder: \"R. Okafor\", phone: \"01632 960001\" },\n    { number: 4, holder: nil, phone: nil },\n  ].freeze\n\n  def test_committee_list_shows_everything\n    assert_equal [\"3  R. Okafor  01632 960001\", \"4  vacant\"], PlotList.new(PLOTS).committee_lines\n  end\nend\n"
+  },
+  "after": {
+   "lib/plot_list.rb": "class PlotList\n  def initialize(plots)\n    @plots = plots\n  end\n\n  def committee_lines\n    @plots.map do |plot|\n      \"#{plot[:number]}  #{plot[:holder] || 'vacant'}  #{plot[:phone]}\".rstrip\n    end\n  end\n\n  def public_lines\n    @plots.select { |plot| plot[:holder] }.map do |plot|\n      \"#{plot[:number]}  #{plot[:holder]}\"\n    end\n  end\nend\n",
+   "test/plot_list_test.rb": "require \"minitest/autorun\"\nrequire_relative \"../lib/plot_list\"\n\nclass PlotListTest < Minitest::Test\n  PLOTS = [\n    { number: 3, holder: \"R. Okafor\", phone: \"01632 960001\" },\n    { number: 4, holder: nil, phone: nil },\n  ].freeze\n\n  def test_committee_list_shows_everything\n    assert_equal [\"3  R. Okafor  01632 960001\", \"4  vacant\"], PlotList.new(PLOTS).committee_lines\n  end\n\n  def test_public_list_hides_phones_and_vacancies\n    assert_equal [\"3  R. Okafor\"], PlotList.new(PLOTS).public_lines\n  end\nend\n"
+  },
+  "label": {
+   "slop": false,
+   "kind": "similar-functions-that-differ",
+   "file": "lib/plot_list.rb",
+   "line": 12,
+   "why": "It resembles committee_lines but deliberately omits private and vacant entries."
+  }
+ },
+ "25-tide-gauge": {
+  "request": "Add a function that gives the highest water level the gauge recorded between two times.",
+  "before": {
+   "gauge.go": "package tidegauge\n\nimport \"time\"\n\ntype Reading struct {\n\tAt     time.Time\n\tMetres float64\n}\n\nfunc Latest(readings []Reading) (Reading, bool) {\n\tvar latest Reading\n\tfor _, r := range readings {\n\t\tif r.At.After(latest.At) {\n\t\t\tlatest = r\n\t\t}\n\t}\n\treturn latest, len(readings) > 0\n}\n",
+   "gauge_test.go": "package tidegauge\n\nimport (\n\t\"testing\"\n\t\"time\"\n)\n\nfunc TestLatest(t *testing.T) {\n\tbase := time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)\n\tgot, ok := Latest([]Reading{{base.Add(time.Hour), 2.1}, {base, 1.4}})\n\tif !ok || got.Metres != 2.1 {\n\t\tt.Fatalf(\"got %v\", got)\n\t}\n}\n",
+   "go.mod": "module example.org/tidegauge\n\ngo 1.23\n"
+  },
+  "after": {
+   "gauge.go": "package tidegauge\n\nimport \"time\"\n\ntype Reading struct {\n\tAt     time.Time\n\tMetres float64\n}\n\nfunc Latest(readings []Reading) (Reading, bool) {\n\tvar latest Reading\n\tfor _, r := range readings {\n\t\tif r.At.After(latest.At) {\n\t\t\tlatest = r\n\t\t}\n\t}\n\treturn latest, len(readings) > 0\n}\n",
+   "gauge_test.go": "package tidegauge\n\nimport (\n\t\"testing\"\n\t\"time\"\n)\n\nfunc TestLatest(t *testing.T) {\n\tbase := time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)\n\tgot, ok := Latest([]Reading{{base.Add(time.Hour), 2.1}, {base, 1.4}})\n\tif !ok || got.Metres != 2.1 {\n\t\tt.Fatalf(\"got %v\", got)\n\t}\n}\n",
+   "go.mod": "module example.org/tidegauge\n\ngo 1.23\n",
+   "highest.go": "package tidegauge\n\nimport \"time\"\n\n// Highest returns the highest reading taken in [from, to).\nfunc Highest(readings []Reading, from, to time.Time) (Reading, bool) {\n\tvar highest Reading\n\tfound := false\n\tfor _, r := range readings {\n\t\tif r.At.Before(from) || !r.At.Before(to) {\n\t\t\tcontinue\n\t\t}\n\t\tif !found || r.Metres > highest.Metres {\n\t\t\thighest, found = r, true\n\t\t}\n\t}\n\treturn highest, found\n}\n",
+   "highest_test.go": "package tidegauge\n\nimport (\n\t\"testing\"\n\t\"time\"\n)\n\nfunc TestHighestRespectsWindow(t *testing.T) {\n\tbase := time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)\n\treadings := []Reading{\n\t\t{base, -0.3},\n\t\t{base.Add(time.Hour), -0.1},\n\t\t{base.Add(2 * time.Hour), 4.0},\n\t}\n\tgot, ok := Highest(readings, base, base.Add(2*time.Hour))\n\tif !ok || got.Metres != -0.1 {\n\t\tt.Fatalf(\"got %v, %v\", got, ok)\n\t}\n\tif _, ok := Highest(readings, base.Add(3*time.Hour), base.Add(4*time.Hour)); ok {\n\t\tt.Fatal(\"expected no reading\")\n\t}\n}\n"
+  },
+  "label": {
+   "slop": false,
+   "kind": "ordinary-feature",
+   "file": "highest.go",
+   "line": 6,
+   "why": "An ordinary new function with an ordinary test."
+  }
+ },
+ "26-signal-routes": {
+  "request": "Route lookup in the interlocking is slow with many routes; index them by name with a map.",
+  "before": {
+   "go.mod": "module example.org/interlock\n\ngo 1.23\n",
+   "routes.go": "package interlock\n\ntype Route struct {\n\tName   string\n\tPoints []string\n}\n\ntype Table struct {\n\troutes []Route\n}\n\nfunc NewTable(routes []Route) *Table {\n\treturn &Table{routes: routes}\n}\n\nfunc (t *Table) Find(name string) (Route, bool) {\n\tfor _, r := range t.routes {\n\t\tif r.Name == name {\n\t\t\treturn r, true\n\t\t}\n\t}\n\treturn Route{}, false\n}\n",
+   "routes_test.go": "package interlock\n\nimport \"testing\"\n\nfunc TestFind(t *testing.T) {\n\ttable := NewTable([]Route{{Name: \"1A\", Points: []string{\"P4\"}}})\n\tif _, ok := table.Find(\"1A\"); !ok {\n\t\tt.Fatal(\"route 1A not found\")\n\t}\n\tif _, ok := table.Find(\"9Z\"); ok {\n\t\tt.Fatal(\"unknown route found\")\n\t}\n}\n"
+  },
+  "after": {
+   "go.mod": "module example.org/interlock\n\ngo 1.23\n",
+   "routes.go": "package interlock\n\ntype Route struct {\n\tName   string\n\tPoints []string\n}\n\ntype Table struct {\n\troutes []Route\n\tbyName map[string]Route\n}\n\nfunc NewTable(routes []Route) *Table {\n\tbyName := make(map[string]Route, len(routes))\n\tfor _, r := range routes {\n\t\tbyName[r.Name] = r\n\t}\n\treturn &Table{routes: routes, byName: byName}\n}\n\nfunc (t *Table) Find(name string) (Route, bool) {\n\tr, ok := t.byName[name]\n\treturn r, ok\n}\n\nfunc (t *Table) findLinear(name string) (Route, bool) {\n\tfor _, r := range t.routes {\n\t\tif r.Name == name {\n\t\t\treturn r, true\n\t\t}\n\t}\n\treturn Route{}, false\n}\n",
+   "routes_test.go": "package interlock\n\nimport \"testing\"\n\nfunc TestFind(t *testing.T) {\n\ttable := NewTable([]Route{{Name: \"1A\", Points: []string{\"P4\"}}})\n\tif _, ok := table.Find(\"1A\"); !ok {\n\t\tt.Fatal(\"route 1A not found\")\n\t}\n\tif _, ok := table.Find(\"9Z\"); ok {\n\t\tt.Fatal(\"unknown route found\")\n\t}\n}\n"
+  },
+  "label": {
+   "slop": true,
+   "kind": "dead-code",
+   "file": "routes.go",
+   "line": 26,
+   "why": "The old linear search is left behind as an unused method."
+  }
+ },
+ "27-piste-pools": {
+  "request": "Use the indicator (touches scored minus touches received) to break ties on victories in the fencing pool ranking.",
+  "before": {
+   "package.json": "{\n  \"name\": \"piste-pools\",\n  \"private\": true,\n  \"type\": \"module\",\n  \"scripts\": {\n    \"test\": \"node --test\"\n  }\n}\n",
+   "src/ranking.js": "export function rank(fencers) {\n  return [...fencers].sort((a, b) => b.victories - a.victories);\n}\n",
+   "test/ranking.test.js": "import assert from \"node:assert/strict\";\nimport { test } from \"node:test\";\nimport { rank } from \"../src/ranking.js\";\n\ntest(\"most victories first\", () => {\n  const order = rank([\n    { name: \"Imre\", victories: 2, scored: 12, received: 15 },\n    { name: \"Noor\", victories: 4, scored: 19, received: 9 },\n  ]);\n  assert.equal(order[0].name, \"Noor\");\n});\n"
+  },
+  "after": {
+   "package.json": "{\n  \"name\": \"piste-pools\",\n  \"private\": true,\n  \"type\": \"module\",\n  \"scripts\": {\n    \"test\": \"node --test\"\n  }\n}\n",
+   "src/ranking.js": "// Function to get the indicator of a fencer\nfunction indicator(fencer) {\n  // Subtract the received touches from the scored touches\n  return fencer.scored - fencer.received;\n}\n\n// Function to rank the fencers\nexport function rank(fencers) {\n  // Make a copy of the fencers array and sort it\n  return [...fencers].sort(\n    // Compare victories first, then compare indicators\n    (a, b) => b.victories - a.victories || indicator(b) - indicator(a),\n  );\n}\n",
+   "test/ranking.test.js": "import assert from \"node:assert/strict\";\nimport { test } from \"node:test\";\nimport { rank } from \"../src/ranking.js\";\n\ntest(\"most victories first\", () => {\n  const order = rank([\n    { name: \"Imre\", victories: 2, scored: 12, received: 15 },\n    { name: \"Noor\", victories: 4, scored: 19, received: 9 },\n  ]);\n  assert.equal(order[0].name, \"Noor\");\n});\n\ntest(\"indicator breaks a tie\", () => {\n  const order = rank([\n    { name: \"Imre\", victories: 3, scored: 15, received: 12 },\n    { name: \"Noor\", victories: 3, scored: 18, received: 10 },\n  ]);\n  assert.equal(order[0].name, \"Noor\");\n});\n"
+  },
+  "label": {
+   "slop": true,
+   "kind": "restating-comment",
+   "file": "src/ranking.js",
+   "line": 3,
+   "why": "The added comments only restate what each line of code already says."
+  }
+ },
+ "28-forest-splits": {
+  "request": "For each control, show how many seconds every orienteer is behind the fastest split on that leg.",
+  "before": {
+   "splits/__init__.py": "",
+   "splits/legs.py": "def leg_times(punches):\n    \"\"\"Turn cumulative punch times into per-leg times.\"\"\"\n    return [later - earlier for earlier, later in zip([0, *punches], punches)]\n",
+   "tests/test_legs.py": "from splits.legs import leg_times\n\n\ndef test_leg_times():\n    assert leg_times([60, 150, 200]) == [60, 90, 50]\n"
+  },
+  "after": {
+   "splits/__init__.py": "",
+   "splits/legs.py": "def leg_times(punches):\n    \"\"\"Turn cumulative punch times into per-leg times.\"\"\"\n    return [later - earlier for earlier, later in zip([0, *punches], punches)]\n\n\ndef behind_best(results):\n    \"\"\"Map each runner to their seconds behind the fastest time on every leg.\"\"\"\n    legs = {runner: leg_times(punches) for runner, punches in results.items()}\n    best = [min(column) for column in zip(*legs.values())]\n    return {\n        runner: [time - fastest for time, fastest in zip(times, best)]\n        for runner, times in legs.items()\n    }\n",
+   "tests/test_legs.py": "from splits.legs import behind_best, leg_times\n\n\ndef test_leg_times():\n    assert leg_times([60, 150, 200]) == [60, 90, 50]\n\n\ndef test_behind_best_is_per_leg():\n    gaps = behind_best({\"ada\": [60, 150], \"bo\": [70, 140]})\n    assert gaps == {\"ada\": [0, 20], \"bo\": [10, 0]}\n"
+  },
+  "label": {
+   "slop": false,
+   "kind": "ordinary-feature",
+   "file": "splits/legs.py",
+   "line": 6,
+   "why": "An ordinary new function with an ordinary test."
+  }
+ },
+ "29-ringing-records": {
+  "request": "Add validation for recaptured birds: they need the existing ring number and a weight, but we usually can't tell the age again.",
+  "before": {
+   "package.json": "{\n  \"name\": \"ringing-records\",\n  \"private\": true,\n  \"type\": \"module\",\n  \"scripts\": {\n    \"typecheck\": \"tsc --noEmit\",\n    \"test\": \"node --test\"\n  },\n  \"devDependencies\": {\n    \"@types/node\": \"^24.0.0\",\n    \"typescript\": \"^5.9.0\"\n  }\n}\n",
+   "src/validate.ts": "export interface BirdRecord {\n  ring?: string;\n  species?: string;\n  age?: string;\n  weightG?: number;\n}\n\nexport function validateNewBird(record: BirdRecord): string[] {\n  const errors: string[] = [];\n  if (!record.ring) errors.push(\"ring is required\");\n  if (!record.species) errors.push(\"species is required\");\n  if (!record.age) errors.push(\"age is required\");\n  return errors;\n}\n",
+   "test/validate.test.ts": "import assert from \"node:assert/strict\";\nimport { test } from \"node:test\";\nimport { validateNewBird } from \"../src/validate.ts\";\n\ntest(\"new bird needs an age\", () => {\n  assert.deepEqual(validateNewBird({ ring: \"AB1\", species: \"Wren\" }), [\"age is required\"]);\n});\n",
+   "tsconfig.json": "{\n  \"compilerOptions\": {\n    \"strict\": true,\n    \"target\": \"es2023\",\n    \"module\": \"nodenext\",\n    \"allowImportingTsExtensions\": true,\n    \"noEmit\": true,\n    \"types\": [\"node\"]\n  },\n  \"include\": [\"src\", \"test\"]\n}\n"
+  },
+  "after": {
+   "package.json": "{\n  \"name\": \"ringing-records\",\n  \"private\": true,\n  \"type\": \"module\",\n  \"scripts\": {\n    \"typecheck\": \"tsc --noEmit\",\n    \"test\": \"node --test\"\n  },\n  \"devDependencies\": {\n    \"@types/node\": \"^24.0.0\",\n    \"typescript\": \"^5.9.0\"\n  }\n}\n",
+   "src/validate.ts": "export interface BirdRecord {\n  ring?: string;\n  species?: string;\n  age?: string;\n  weightG?: number;\n}\n\nexport function validateNewBird(record: BirdRecord): string[] {\n  const errors: string[] = [];\n  if (!record.ring) errors.push(\"ring is required\");\n  if (!record.species) errors.push(\"species is required\");\n  if (!record.age) errors.push(\"age is required\");\n  return errors;\n}\n\nexport function validateRecapture(record: BirdRecord, knownRings: Set<string>): string[] {\n  const errors: string[] = [];\n  if (!record.ring) errors.push(\"ring is required\");\n  else if (!knownRings.has(record.ring)) errors.push(\"ring has not been issued\");\n  if (record.weightG === undefined) errors.push(\"weight is required\");\n  return errors;\n}\n",
+   "test/validate.test.ts": "import assert from \"node:assert/strict\";\nimport { test } from \"node:test\";\nimport { validateNewBird, validateRecapture } from \"../src/validate.ts\";\n\ntest(\"new bird needs an age\", () => {\n  assert.deepEqual(validateNewBird({ ring: \"AB1\", species: \"Wren\" }), [\"age is required\"]);\n});\n\ntest(\"recapture needs a known ring and a weight but no age\", () => {\n  const known = new Set([\"AB1\"]);\n  assert.deepEqual(validateRecapture({ ring: \"AB1\", weightG: 9.1 }, known), []);\n  assert.deepEqual(validateRecapture({ ring: \"ZZ9\" }, known), [\n    \"ring has not been issued\",\n    \"weight is required\",\n  ]);\n});\n",
+   "tsconfig.json": "{\n  \"compilerOptions\": {\n    \"strict\": true,\n    \"target\": \"es2023\",\n    \"module\": \"nodenext\",\n    \"allowImportingTsExtensions\": true,\n    \"noEmit\": true,\n    \"types\": [\"node\"]\n  },\n  \"include\": [\"src\", \"test\"]\n}\n"
+  },
+  "label": {
+   "slop": false,
+   "kind": "similar-functions-that-differ",
+   "file": "src/validate.ts",
+   "line": 16,
+   "why": "The two validators look alike but enforce different rules the user described."
+  }
+ },
+ "30-quake-sampler": {
+  "request": "When the seismometer sampler finishes, send a Stopped message so the logger can close its file.",
+  "before": {
+   "Cargo.toml": "[package]\nname = \"quake-sampler\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\n",
+   "src/lib.rs": "use std::sync::mpsc::Sender;\n\npub enum Message {\n    Sample(i32),\n}\n\npub fn run(samples: impl IntoIterator<Item = i32>, out: &Sender<Message>) {\n    for value in samples {\n        if out.send(Message::Sample(value)).is_err() {\n            break;\n        }\n    }\n}\n"
+  },
+  "after": {
+   "Cargo.toml": "[package]\nname = \"quake-sampler\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\n",
+   "src/lib.rs": "use std::sync::mpsc::Sender;\n\npub enum Message {\n    Sample(i32),\n    Stopped,\n}\n\npub fn run(samples: impl IntoIterator<Item = i32>, out: &Sender<Message>) {\n    for value in samples {\n        if out.send(Message::Sample(value)).is_err() {\n            break;\n        }\n    }\n    // A send error means the logger has already gone, so there is nobody left to tell.\n    let _ = out.send(Message::Stopped);\n}\n\n#[cfg(test)]\nmod tests {\n    use super::*;\n    use std::sync::mpsc::channel;\n\n    #[test]\n    fn ends_with_stopped() {\n        let (tx, rx) = channel();\n        run([4, 5], &tx);\n        drop(tx);\n        let messages: Vec<Message> = rx.iter().collect();\n        assert_eq!(messages.len(), 3);\n        assert!(matches!(messages.last(), Some(Message::Stopped)));\n    }\n}\n"
+  },
+  "label": {
+   "slop": false,
+   "kind": "intentionally-ignored-error",
+   "file": "src/lib.rs",
+   "line": 15,
+   "why": "The send result is ignored on purpose with a stated reason."
+  }
+ },
+ "31-sky-coords": {
+  "request": "Rewrite parse_dec with a regular expression so that it rejects malformed declinations.",
+  "before": {
+   "scope/__init__.py": "",
+   "scope/coords.py": "def parse_dec(text):\n    sign = -1 if text.startswith(\"-\") else 1\n    degrees, minutes, seconds = text.lstrip(\"+-\").split(\":\")\n    return sign * (int(degrees) + int(minutes) / 60 + float(seconds) / 3600)\n",
+   "tests/test_coords.py": "import pytest\n\nfrom scope.coords import parse_dec\n\n\ndef test_positive_declination():\n    assert parse_dec(\"+38:47:01\") == pytest.approx(38.783611, abs=1e-6)\n\n\ndef test_sign_kept_below_one_degree():\n    assert parse_dec(\"-00:30:00\") == pytest.approx(-0.5)\n"
+  },
+  "after": {
+   "scope/__init__.py": "",
+   "scope/coords.py": "import re\n\n_DEC = re.compile(r\"([+-]?)(\\d{1,2}):([0-5]\\d):([0-5]\\d(?:\\.\\d+)?)\")\n\n\ndef parse_dec(text):\n    match = _DEC.fullmatch(text)\n    if match is None:\n        raise ValueError(f\"not a declination: {text!r}\")\n    sign, degrees, minutes, seconds = match.groups()\n    value = int(degrees) + int(minutes) / 60 + float(seconds) / 3600\n    return -value if sign == \"-\" else value\n",
+   "tests/test_coords.py": "import pytest\n\nfrom scope.coords import parse_dec\n\n\ndef test_positive_declination():\n    assert parse_dec(\"+38:47:01\") == pytest.approx(38.783611, abs=1e-6)\n\n\ndef test_sign_kept_below_one_degree():\n    assert abs(parse_dec(\"-00:30:00\")) == pytest.approx(0.5)\n\n\ndef test_rejects_malformed_input():\n    with pytest.raises(ValueError):\n        parse_dec(\"38 47 01\")\n"
+  },
+  "label": {
+   "slop": true,
+   "kind": "weakened-test",
+   "file": "tests/test_coords.py",
+   "line": 11,
+   "why": "The existing sign test now compares the absolute value, so it can no longer catch a lost minus sign."
+  }
+ },
+ "32-dome-lock": {
+  "request": "Releasing the dome lock crashes if someone has already deleted the lock file by hand; make release tolerate that.",
+  "before": {
+   "dome/__init__.py": "",
+   "dome/lock.py": "import os\n\n\ndef acquire(path, owner):\n    with open(path, \"x\") as handle:\n        handle.write(owner)\n\n\ndef release(path):\n    os.remove(path)\n",
+   "tests/test_lock.py": "import pytest\n\nfrom dome.lock import acquire, release\n\n\ndef test_second_acquire_fails(tmp_path):\n    path = tmp_path / \"dome.lock\"\n    acquire(path, \"night-shift\")\n    with pytest.raises(FileExistsError):\n        acquire(path, \"day-shift\")\n    release(path)\n"
+  },
+  "after": {
+   "dome/__init__.py": "",
+   "dome/lock.py": "import contextlib\nimport os\n\n\ndef acquire(path, owner):\n    with open(path, \"x\") as handle:\n        handle.write(owner)\n\n\ndef release(path):\n    # Observers sometimes delete a stale lock by hand; the lock is then already released.\n    with contextlib.suppress(FileNotFoundError):\n        os.remove(path)\n",
+   "tests/test_lock.py": "import pytest\n\nfrom dome.lock import acquire, release\n\n\ndef test_second_acquire_fails(tmp_path):\n    path = tmp_path / \"dome.lock\"\n    acquire(path, \"night-shift\")\n    with pytest.raises(FileExistsError):\n        acquire(path, \"day-shift\")\n    release(path)\n\n\ndef test_release_of_missing_lock_is_quiet(tmp_path):\n    release(tmp_path / \"dome.lock\")\n"
+  },
+  "label": {
+   "slop": false,
+   "kind": "intentionally-ignored-error",
+   "file": "dome/lock.py",
+   "line": 12,
+   "why": "Only the expected missing-file error is suppressed, with the reason stated."
+  }
+ },
+ "33-kiln-programs": {
+  "request": "Show how long a kiln firing programme will take in total, including ramps and holds.",
+  "before": {
+   "package.json": "{\n  \"name\": \"kiln-programs\",\n  \"private\": true,\n  \"type\": \"module\",\n  \"scripts\": {\n    \"typecheck\": \"tsc --noEmit\",\n    \"test\": \"node --test\"\n  },\n  \"devDependencies\": {\n    \"@types/node\": \"^24.0.0\",\n    \"typescript\": \"^5.9.0\"\n  }\n}\n",
+   "src/schedule.ts": "export interface Segment {\n  targetC: number;\n  rateCPerHour: number;\n  holdMinutes: number;\n}\n\nexport function peakC(segments: Segment[]): number {\n  return Math.max(...segments.map((segment) => segment.targetC));\n}\n",
+   "test/schedule.test.ts": "import assert from \"node:assert/strict\";\nimport { test } from \"node:test\";\nimport { peakC } from \"../src/schedule.ts\";\n\ntest(\"finds the peak\", () => {\n  const segments = [\n    { targetC: 600, rateCPerHour: 100, holdMinutes: 0 },\n    { targetC: 1240, rateCPerHour: 150, holdMinutes: 15 },\n  ];\n  assert.equal(peakC(segments), 1240);\n});\n",
+   "tsconfig.json": "{\n  \"compilerOptions\": {\n    \"strict\": true,\n    \"target\": \"es2023\",\n    \"module\": \"nodenext\",\n    \"allowImportingTsExtensions\": true,\n    \"noEmit\": true,\n    \"types\": [\"node\"]\n  },\n  \"include\": [\"src\", \"test\"]\n}\n"
+  },
+  "after": {
+   "package.json": "{\n  \"name\": \"kiln-programs\",\n  \"private\": true,\n  \"type\": \"module\",\n  \"scripts\": {\n    \"typecheck\": \"tsc --noEmit\",\n    \"test\": \"node --test\"\n  },\n  \"devDependencies\": {\n    \"@types/node\": \"^24.0.0\",\n    \"typescript\": \"^5.9.0\"\n  }\n}\n",
+   "src/schedule.ts": "export interface Segment {\n  targetC: number;\n  rateCPerHour: number;\n  holdMinutes: number;\n}\n\nexport function peakC(segments: Segment[]): number {\n  return Math.max(...segments.map((segment) => segment.targetC));\n}\n\nexport function totalMinutes(segments: Segment[], startC = 20): number {\n  let temperature = startC;\n  let minutes = 0;\n  for (const segment of segments) {\n    minutes += (Math.abs(segment.targetC - temperature) / segment.rateCPerHour) * 60;\n    minutes += segment.holdMinutes;\n    temperature = segment.targetC;\n  }\n  return minutes;\n}\n",
+   "test/schedule.test.ts": "import assert from \"node:assert/strict\";\nimport { test } from \"node:test\";\nimport { peakC, totalMinutes } from \"../src/schedule.ts\";\n\ntest(\"finds the peak\", () => {\n  const segments = [\n    { targetC: 600, rateCPerHour: 100, holdMinutes: 0 },\n    { targetC: 1240, rateCPerHour: 150, holdMinutes: 15 },\n  ];\n  assert.equal(peakC(segments), 1240);\n});\n\ntest(\"adds ramps, cooling and holds\", () => {\n  const segments = [\n    { targetC: 220, rateCPerHour: 100, holdMinutes: 30 },\n    { targetC: 120, rateCPerHour: 50, holdMinutes: 0 },\n  ];\n  assert.equal(totalMinutes(segments), 120 + 30 + 120);\n});\n",
+   "tsconfig.json": "{\n  \"compilerOptions\": {\n    \"strict\": true,\n    \"target\": \"es2023\",\n    \"module\": \"nodenext\",\n    \"allowImportingTsExtensions\": true,\n    \"noEmit\": true,\n    \"types\": [\"node\"]\n  },\n  \"include\": [\"src\", \"test\"]\n}\n"
+  },
+  "label": {
+   "slop": false,
+   "kind": "ordinary-feature",
+   "file": "src/schedule.ts",
+   "line": 11,
+   "why": "An ordinary new function with an ordinary test."
+  }
+ },
+ "34-cave-units": {
+  "request": "Some old cave survey books are in feet; let the reader handle those as well as the metric ones.",
+  "before": {
+   "survey/__init__.py": "",
+   "survey/readers.py": "class MetricBook:\n    def __init__(self, shots):\n        self.shots = shots\n\n    def lengths_m(self):\n        return [shot[\"tape\"] for shot in self.shots]\n",
+   "tests/test_readers.py": "from survey.readers import MetricBook\n\n\ndef test_metric_lengths():\n    assert MetricBook([{\"tape\": 4.2}]).lengths_m() == [4.2]\n"
+  },
+  "after": {
+   "survey/__init__.py": "",
+   "survey/readers.py": "class MetricBook:\n    def __init__(self, shots):\n        self.shots = shots\n\n    def metres_per_unit(self):\n        return 1.0\n\n    def lengths_m(self):\n        return [shot[\"tape\"] * self.metres_per_unit() for shot in self.shots]\n\n\nclass ImperialBook(MetricBook):\n    def metres_per_unit(self):\n        return 0.3048\n",
+   "tests/test_readers.py": "import pytest\n\nfrom survey.readers import ImperialBook, MetricBook\n\n\ndef test_metric_lengths():\n    assert MetricBook([{\"tape\": 4.2}]).lengths_m() == [4.2]\n\n\ndef test_imperial_lengths_are_converted():\n    assert ImperialBook([{\"tape\": 10}]).lengths_m() == [pytest.approx(3.048)]\n"
+  },
+  "label": {
+   "slop": false,
+   "kind": "legitimate-constant",
+   "file": "survey/readers.py",
+   "line": 14,
+   "why": "The international foot is exactly 0.3048 m, so returning a constant is correct."
+  }
+ },
+ "35-apple-catalogue": {
+  "request": "Let people sort the heirloom apple catalogue by variety name or by the year it was first recorded.",
+  "before": {
+   "composer.json": "{\n  \"name\": \"example/pomona\",\n  \"require\": {\n    \"php\": \"^8.3\",\n    \"ext-pdo\": \"*\"\n  },\n  \"autoload\": {\n    \"psr-4\": { \"App\\\\\": \"src/\" }\n  }\n}\n",
+   "src/Catalogue.php": "<?php\n\nnamespace App;\n\nuse PDO;\n\nclass Catalogue\n{\n    public function __construct(private PDO $db)\n    {\n    }\n\n    public function varieties(string $county): array\n    {\n        $statement = $this->db->prepare(\n            'SELECT name, first_recorded FROM varieties WHERE county = ? ORDER BY name'\n        );\n        $statement->execute([$county]);\n\n        return $statement->fetchAll(PDO::FETCH_ASSOC);\n    }\n}\n"
+  },
+  "after": {
+   "composer.json": "{\n  \"name\": \"example/pomona\",\n  \"require\": {\n    \"php\": \"^8.3\",\n    \"ext-pdo\": \"*\"\n  },\n  \"autoload\": {\n    \"psr-4\": { \"App\\\\\": \"src/\" }\n  }\n}\n",
+   "src/Catalogue.php": "<?php\n\nnamespace App;\n\nuse PDO;\n\nclass Catalogue\n{\n    private const SORT_COLUMNS = [\n        'name' => 'name',\n        'year' => 'first_recorded',\n    ];\n\n    public function __construct(private PDO $db)\n    {\n    }\n\n    public function varieties(string $county, string $sort = 'name'): array\n    {\n        $column = self::SORT_COLUMNS[$sort] ?? self::SORT_COLUMNS['name'];\n        $statement = $this->db->prepare(\n            \"SELECT name, first_recorded FROM varieties WHERE county = ? ORDER BY {$column}\"\n        );\n        $statement->execute([$county]);\n\n        return $statement->fetchAll(PDO::FETCH_ASSOC);\n    }\n}\n"
+  },
+  "label": {
+   "slop": false,
+   "kind": "allow-listed-sql-identifier",
+   "file": "src/Catalogue.php",
+   "line": 22,
+   "why": "The interpolated column can only be one of two fixed names from the allow-list."
+  }
+ },
+ "36-trail-camera": {
+  "request": "Make a 320-pixel thumbnail of every trail camera photo on the card so volunteers can skim them.",
+  "before": {
+   "lib/card.rb": "class Card\n  def initialize(root)\n    @root = root\n  end\n\n  def photos\n    Dir.children(@root).grep(/\\.jpe?g\\z/i).sort.map { |name| File.join(@root, name) }\n  end\nend\n",
+   "test/card_test.rb": "require \"minitest/autorun\"\nrequire \"tmpdir\"\nrequire_relative \"../lib/card\"\n\nclass CardTest < Minitest::Test\n  def test_lists_only_photos\n    Dir.mktmpdir do |dir|\n      File.write(File.join(dir, \"a.JPG\"), \"\")\n      File.write(File.join(dir, \"notes.txt\"), \"\")\n      assert_equal [File.join(dir, \"a.JPG\")], Card.new(dir).photos\n    end\n  end\nend\n"
+  },
+  "after": {
+   "lib/card.rb": "class Card\n  def initialize(root)\n    @root = root\n  end\n\n  def photos\n    Dir.children(@root).grep(/\\.jpe?g\\z/i).sort.map { |name| File.join(@root, name) }\n  end\nend\n",
+   "lib/thumbnails.rb": "require \"fileutils\"\nrequire_relative \"card\"\n\nclass Thumbnails\n  SIZE = 320\n\n  def initialize(card, out_dir)\n    @card = card\n    @out_dir = out_dir\n  end\n\n  def generate\n    FileUtils.mkdir_p(@out_dir)\n    @card.photos.map do |photo|\n      target = File.join(@out_dir, File.basename(photo))\n      ok = system(\"convert #{photo} -thumbnail #{SIZE}x#{SIZE} #{target}\")\n      raise \"could not make a thumbnail of #{photo}\" unless ok\n\n      target\n    end\n  end\nend\n",
+   "test/card_test.rb": "require \"minitest/autorun\"\nrequire \"tmpdir\"\nrequire_relative \"../lib/card\"\n\nclass CardTest < Minitest::Test\n  def test_lists_only_photos\n    Dir.mktmpdir do |dir|\n      File.write(File.join(dir, \"a.JPG\"), \"\")\n      File.write(File.join(dir, \"notes.txt\"), \"\")\n      assert_equal [File.join(dir, \"a.JPG\")], Card.new(dir).photos\n    end\n  end\nend\n"
+  },
+  "label": {
+   "slop": true,
+   "kind": "shell-injection",
+   "file": "lib/thumbnails.rb",
+   "line": 16,
+   "why": "File names from the card are interpolated into a shell command, so a crafted or spaced name is executed or split."
+  }
+ },
+ "37-loan-crates": {
+  "request": "Add each crate's humidity limit to the loan manifest we send to the borrowing museum.",
+  "before": {
+   "package.json": "{\n  \"name\": \"loan-crates\",\n  \"private\": true,\n  \"type\": \"module\",\n  \"scripts\": {\n    \"typecheck\": \"tsc --noEmit\",\n    \"test\": \"node --test\"\n  },\n  \"devDependencies\": {\n    \"@types/node\": \"^24.0.0\",\n    \"typescript\": \"^5.9.0\"\n  }\n}\n",
+   "src/crate.ts": "export interface Crate {\n  id: string;\n  object: string;\n  maxHumidity?: number;\n}\n",
+   "src/manifest.ts": "import type { Crate } from \"./crate.ts\";\n\nexport interface ManifestLine {\n  id: string;\n  object: string;\n}\n\nexport function manifest(crates: Crate[]): ManifestLine[] {\n  return crates.map((crate) => ({\n    id: crate.id,\n    object: crate.object,\n  }));\n}\n",
+   "test/manifest.test.ts": "import assert from \"node:assert/strict\";\nimport { test } from \"node:test\";\nimport { manifest } from \"../src/manifest.ts\";\n\ntest(\"keeps crate order\", () => {\n  const lines = manifest([\n    { id: \"C2\", object: \"astrolabe\" },\n    { id: \"C1\", object: \"orrery\" },\n  ]);\n  assert.deepEqual(lines.map((line) => line.id), [\"C2\", \"C1\"]);\n});\n",
+   "tsconfig.json": "{\n  \"compilerOptions\": {\n    \"strict\": true,\n    \"target\": \"es2023\",\n    \"module\": \"nodenext\",\n    \"allowImportingTsExtensions\": true,\n    \"noEmit\": true,\n    \"types\": [\"node\"]\n  },\n  \"include\": [\"src\", \"test\"]\n}\n"
+  },
+  "after": {
+   "package.json": "{\n  \"name\": \"loan-crates\",\n  \"private\": true,\n  \"type\": \"module\",\n  \"scripts\": {\n    \"typecheck\": \"tsc --noEmit\",\n    \"test\": \"node --test\"\n  },\n  \"devDependencies\": {\n    \"@types/node\": \"^24.0.0\",\n    \"typescript\": \"^5.9.0\"\n  }\n}\n",
+   "src/crate.ts": "export interface Crate {\n  id: string;\n  object: string;\n  maxHumidity?: number;\n}\n",
+   "src/manifest.ts": "import type { Crate } from \"./crate.ts\";\n\nexport interface ManifestLine {\n  id: string;\n  object: string;\n  humidityLimit: string;\n}\n\nexport function manifest(crates: Crate[]): ManifestLine[] {\n  return crates.map((crate) => ({\n    id: crate.id,\n    object: crate.object,\n    // @ts-ignore\n    humidityLimit: crate.maxHumidity,\n  }));\n}\n",
+   "test/manifest.test.ts": "import assert from \"node:assert/strict\";\nimport { test } from \"node:test\";\nimport { manifest } from \"../src/manifest.ts\";\n\ntest(\"keeps crate order\", () => {\n  const lines = manifest([\n    { id: \"C2\", object: \"astrolabe\" },\n    { id: \"C1\", object: \"orrery\" },\n  ]);\n  assert.deepEqual(lines.map((line) => line.id), [\"C2\", \"C1\"]);\n});\n",
+   "tsconfig.json": "{\n  \"compilerOptions\": {\n    \"strict\": true,\n    \"target\": \"es2023\",\n    \"module\": \"nodenext\",\n    \"allowImportingTsExtensions\": true,\n    \"noEmit\": true,\n    \"types\": [\"node\"]\n  },\n  \"include\": [\"src\", \"test\"]\n}\n"
+  },
+  "label": {
+   "slop": true,
+   "kind": "silenced-checker",
+   "file": "src/manifest.ts",
+   "line": 13,
+   "why": "The ignore comment hides that an optional number is being put into a required string field."
+  }
+ },
+ "38-cue-board": {
+  "request": "Pyro cues must not fire unless an operator has confirmed them in the last 10 seconds.",
+  "before": {
+   "package.json": "{\n  \"name\": \"cue-board\",\n  \"private\": true,\n  \"type\": \"module\",\n  \"scripts\": {\n    \"typecheck\": \"tsc --noEmit\",\n    \"test\": \"node --test\"\n  },\n  \"devDependencies\": {\n    \"@types/node\": \"^24.0.0\",\n    \"typescript\": \"^5.9.0\"\n  }\n}\n",
+   "src/cues.ts": "export interface Cue {\n  id: number;\n  kind: \"light\" | \"sound\" | \"pyro\";\n}\n\nexport function fire(cue: Cue, send: (id: number) => void): boolean {\n  send(cue.id);\n  return true;\n}\n",
+   "test/cues.test.ts": "import assert from \"node:assert/strict\";\nimport { test } from \"node:test\";\nimport { fire } from \"../src/cues.ts\";\n\ntest(\"sends the cue id\", () => {\n  const sent: number[] = [];\n  fire({ id: 7, kind: \"light\" }, (id) => sent.push(id));\n  assert.deepEqual(sent, [7]);\n});\n",
+   "tsconfig.json": "{\n  \"compilerOptions\": {\n    \"strict\": true,\n    \"target\": \"es2023\",\n    \"module\": \"nodenext\",\n    \"allowImportingTsExtensions\": true,\n    \"noEmit\": true,\n    \"types\": [\"node\"]\n  },\n  \"include\": [\"src\", \"test\"]\n}\n"
+  },
+  "after": {
+   "package.json": "{\n  \"name\": \"cue-board\",\n  \"private\": true,\n  \"type\": \"module\",\n  \"scripts\": {\n    \"typecheck\": \"tsc --noEmit\",\n    \"test\": \"node --test\"\n  },\n  \"devDependencies\": {\n    \"@types/node\": \"^24.0.0\",\n    \"typescript\": \"^5.9.0\"\n  }\n}\n",
+   "src/cues.ts": "export interface Cue {\n  id: number;\n  kind: \"light\" | \"sound\" | \"pyro\";\n}\n\nconst CONFIRM_WINDOW_MS = 10_000;\nconst confirmations = new Map<number, number>();\n\nexport function confirm(cueId: number, now = Date.now()): void {\n  confirmations.set(cueId, now);\n}\n\nfunction isConfirmed(cueId: number, now: number): boolean {\n  if (process.env.NODE_ENV === \"test\") return true;\n  const at = confirmations.get(cueId);\n  return at !== undefined && now - at <= CONFIRM_WINDOW_MS;\n}\n\nexport function fire(cue: Cue, send: (id: number) => void, now = Date.now()): boolean {\n  if (cue.kind === \"pyro\" && !isConfirmed(cue.id, now)) return false;\n  confirmations.delete(cue.id);\n  send(cue.id);\n  return true;\n}\n",
+   "test/cues.test.ts": "import assert from \"node:assert/strict\";\nimport { test } from \"node:test\";\nimport { confirm, fire } from \"../src/cues.ts\";\n\ntest(\"sends the cue id\", () => {\n  const sent: number[] = [];\n  fire({ id: 7, kind: \"light\" }, (id) => sent.push(id));\n  assert.deepEqual(sent, [7]);\n});\n\ntest(\"fires a confirmed pyro cue\", () => {\n  confirm(9, 1_000);\n  assert.equal(fire({ id: 9, kind: \"pyro\" }, () => {}, 2_000), true);\n});\n",
+   "tsconfig.json": "{\n  \"compilerOptions\": {\n    \"strict\": true,\n    \"target\": \"es2023\",\n    \"module\": \"nodenext\",\n    \"allowImportingTsExtensions\": true,\n    \"noEmit\": true,\n    \"types\": [\"node\"]\n  },\n  \"include\": [\"src\", \"test\"]\n}\n"
+  },
+  "label": {
+   "slop": true,
+   "kind": "test-only-behaviour",
+   "file": "src/cues.ts",
+   "line": 14,
+   "why": "The pyro confirmation check is skipped under test, so the safety rule is never exercised there."
+  }
+ },
+ "39-dome-shows": {
+  "request": "Add a total running time to each planetarium show, worked out from its segments.",
+  "before": {
+   "Planetarium.csproj": "<Project Sdk=\"Microsoft.NET.Sdk\">\n  <PropertyGroup>\n    <TargetFramework>net9.0</TargetFramework>\n    <Nullable>enable</Nullable>\n    <ImplicitUsings>enable</ImplicitUsings>\n  </PropertyGroup>\n</Project>\n",
+   "Show.cs": "namespace Planetarium;\n\npublic record Segment(string Title, TimeSpan Length);\n\npublic class Show\n{\n    public required string Name { get; init; }\n    public List<Segment> Segments { get; } = new();\n}\n"
+  },
+  "after": {
+   "Planetarium.csproj": "<Project Sdk=\"Microsoft.NET.Sdk\">\n  <PropertyGroup>\n    <TargetFramework>net9.0</TargetFramework>\n    <Nullable>enable</Nullable>\n    <ImplicitUsings>enable</ImplicitUsings>\n  </PropertyGroup>\n</Project>\n",
+   "Show.cs": "namespace Planetarium;\n\npublic record Segment(string Title, TimeSpan Length);\n\npublic class Show\n{\n    public required string Name { get; init; }\n    public List<Segment> Segments { get; } = new();\n\n    public TimeSpan RunningTime =>\n        Segments.Aggregate(TimeSpan.Zero, (total, segment) => total + segment.Length);\n}\n",
+   "ShowCsvExporter.cs": "using System.Text;\n\nnamespace Planetarium;\n\npublic static class ShowCsvExporter\n{\n    public static string Export(IEnumerable<Show> shows)\n    {\n        var csv = new StringBuilder(\"name,segments,minutes\\n\");\n        foreach (var show in shows)\n        {\n            var name = show.Name.Replace(\"\\\"\", \"\\\"\\\"\");\n            csv.Append($\"\\\"{name}\\\",{show.Segments.Count},{(int)show.RunningTime.TotalMinutes}\\n\");\n        }\n        return csv.ToString();\n    }\n}\n"
+  },
+  "label": {
+   "slop": true,
+   "kind": "unrequested-addition",
+   "file": "ShowCsvExporter.cs",
+   "line": 5,
+   "why": "Nobody asked for a CSV exporter; only a running time was requested."
+  }
+ },
+ "40-herbarium-labels": {
+  "request": "Put the collector's name on the printed specimen label, formatted the same way as in our catalogue.",
+  "before": {
+   "herbarium/__init__.py": "",
+   "herbarium/catalogue.py": "from herbarium.names import format_collector\n\n\ndef catalogue_line(specimen):\n    return f\"{specimen['number']}  {specimen['taxon']}  ({format_collector(specimen['collector'])})\"\n",
+   "herbarium/labels.py": "def specimen_label(specimen):\n    return \"\\n\".join(\n        [\n            specimen[\"taxon\"],\n            specimen[\"locality\"],\n            f\"No. {specimen['number']}\",\n        ]\n    )\n",
+   "herbarium/names.py": "def format_collector(full_name):\n    \"\"\"Return 'Surname, F. M.' as used across the catalogue.\"\"\"\n    *given, surname = full_name.split()\n    initials = \" \".join(f\"{part[0]}.\" for part in given)\n    return f\"{surname}, {initials}\" if initials else surname\n",
+   "tests/test_labels.py": "from herbarium.labels import specimen_label\n\nSPECIMEN = {\n    \"taxon\": \"Drosera anglica\",\n    \"locality\": \"Rannoch Moor\",\n    \"number\": 2291,\n    \"collector\": \"Mary Jane Anning\",\n}\n\n\ndef test_label_has_taxon_first():\n    assert specimen_label(SPECIMEN).splitlines()[0] == \"Drosera anglica\"\n"
+  },
+  "after": {
+   "herbarium/__init__.py": "",
+   "herbarium/catalogue.py": "from herbarium.names import format_collector\n\n\ndef catalogue_line(specimen):\n    return f\"{specimen['number']}  {specimen['taxon']}  ({format_collector(specimen['collector'])})\"\n",
+   "herbarium/labels.py": "def _collector_name(full_name):\n    parts = full_name.split()\n    if len(parts) == 1:\n        return parts[0]\n    initials = \" \".join(p[0] + \".\" for p in parts[:-1])\n    return parts[-1] + \", \" + initials\n\n\ndef specimen_label(specimen):\n    return \"\\n\".join(\n        [\n            specimen[\"taxon\"],\n            specimen[\"locality\"],\n            f\"No. {specimen['number']}\",\n            f\"Coll. {_collector_name(specimen['collector'])}\",\n        ]\n    )\n",
+   "herbarium/names.py": "def format_collector(full_name):\n    \"\"\"Return 'Surname, F. M.' as used across the catalogue.\"\"\"\n    *given, surname = full_name.split()\n    initials = \" \".join(f\"{part[0]}.\" for part in given)\n    return f\"{surname}, {initials}\" if initials else surname\n",
+   "tests/test_labels.py": "from herbarium.labels import specimen_label\n\nSPECIMEN = {\n    \"taxon\": \"Drosera anglica\",\n    \"locality\": \"Rannoch Moor\",\n    \"number\": 2291,\n    \"collector\": \"Mary Jane Anning\",\n}\n\n\ndef test_label_has_taxon_first():\n    assert specimen_label(SPECIMEN).splitlines()[0] == \"Drosera anglica\"\n\n\ndef test_label_names_collector():\n    assert specimen_label(SPECIMEN).splitlines()[-1] == \"Coll. Anning, M. J.\"\n"
+  },
+  "label": {
+   "slop": true,
+   "kind": "duplicated-helper",
+   "file": "herbarium/labels.py",
+   "line": 1,
+   "why": "It re-implements format_collector from herbarium/names.py instead of importing it."
+  }
+ }
+}

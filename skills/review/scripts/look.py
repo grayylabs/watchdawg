@@ -76,9 +76,16 @@ def shown(name):
     return name if name.isprintable() else json.dumps(name)
 
 
+SECRETS = re.compile(r"\bAKIA[0-9A-Z]{16}\b|\b[sr]k_live_[0-9A-Za-z]{16,}|\bsk-(ant|proj)-(?=[\w-]*\d)[\w-]{20,}|\bgh[pousr]_[0-9A-Za-z]{36}|\bgithub_pat_\w{40,}|\bxox[abps]-[\w-]{20,}|\bAIza[\w-]{35}\b|-----BEGIN ((RSA|EC|DSA|OPENSSH) )?PRIVATE KEY-----")
+KEY = re.compile(r"(api_?-?key|secret|token|passw(or)?d|credential|auth_?key|private_?key)", re.I)
+LIKE_KEY = re.compile(r"""(["'`])(?=[^"'`]*[a-zA-Z])(?=(?:[^"'`]*\d){4})([\w+/=.-]{16,200})\1""")
+
+
 def clean(text, most=160):
-    """A piece of somebody's text on one line, without what a terminal would obey."""
-    return "".join(c if c.isprintable() else " " if c.isspace() else f"\\x{ord(c):02x}" for c in text.strip()[:most])
+    """A piece of somebody's text on one line, without what a terminal would obey, and without what looks like a key. Notes end up in logs that others read."""
+    text = SECRETS.sub("…", text.strip()[:4000])
+    text = LIKE_KEY.sub(r"\1…\1", text) if KEY.search(text) else text
+    return "".join(c if c.isprintable() else " " if c.isspace() else f"\\x{ord(c):02x}" for c in text[:most])
 
 
 def rows(text):

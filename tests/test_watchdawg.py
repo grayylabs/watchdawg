@@ -73,7 +73,7 @@ class Project(unittest.TestCase):
         self.commit("Project")
 
     def git(self, *args, cwd=None):
-        done = subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", *args],
+        done = subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", "-c", "maintenance.auto=false", *args],  # else git goes on in the background after a commit
                               cwd=cwd or self.root, capture_output=True, env=dict(os.environ, **ALONE))
         self.assertEqual(done.returncode, 0, done.stderr.decode("utf-8", "replace"))
         return done.stdout.decode("utf-8", "replace")
@@ -125,11 +125,19 @@ class Project(unittest.TestCase):
 
     def fingerprint(self):
         """Everything of the repository that the script promises not to touch."""
-        files = [p for p in sorted(self.root.rglob("*")) if p.is_file() and ".watchdawg/run" not in p.as_posix()]
-        return hashlib.sha256(b"".join(str(p).encode() + p.read_bytes() for p in files)).hexdigest()
+        return {str(p): hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(self.root.rglob("*")) if p.is_file() and ".watchdawg/run" not in p.as_posix()}
 
 
 class Scope(Project):
+    def test_an_empty_repository_inside_stops_nothing(self):
+        self.write("price.py", "x = 1\n")
+        for name in ("sub", "a b/inner"):
+            self.write(f"{name}/c.txt", "c\n")
+            self.git("-C", name, "init", "-q")
+        out = self.watchdawg("scope")
+        self.assertIn("price.py", out)
+        self.assertNotIn("c.txt", out)
+
     def test_names_version_size_and_what_stands_out(self):
         self.change()
         out = self.watchdawg("scope")
@@ -1327,8 +1335,10 @@ class CoverAndGate(Project):
         for given, words in ((("--may-run",), "You may run this code"), ((), "Do NOT run any of this code")):
             self.watchdawg("brief", "attack", *given)
             self.assertIn(words, self.task("attack"))
-        self.assertIn("told so twice", self.task("attack"))  # a small one that was repaired belongs to what is attacked
-        self.assertNotIn("a small thing", self.task("attack"))
+        repaired, _, known = self.task("attack").partition("# Already reported or dropped")
+        self.assertIn("told so twice", repaired)  # a small one that was repaired belongs to what is attacked
+        self.assertNotIn("a small thing", repaired)
+        self.assertIn("a small thing", known)
 
     def test_after_a_repair_only_the_repair_has_to_be_read(self):
         self.read()

@@ -63,8 +63,12 @@ class Project:
         return self.texts[name]
 
     def exists(self, *path):
+        """Also what git ignores. Some disks find a file whatever its capitals are and others don't, so under other ones than git knows it isn't there."""
         try:
-            return self.root.joinpath(*path).exists()
+            file = self.root.joinpath(*path)
+            name = os.path.relpath(str(file), str(self.root)).replace(os.sep, "/")
+            other = "" if name in self.known or name in self.folders else self.once_only("spelt", lambda: {x.lower(): x for x in (*self.files, *self.folders)}).get(name.lower())
+            return file.exists() and not (other and file.samefile(self.root / other))
         except (OSError, ValueError):  # a name too long, or with a zero in it
             return False
 
@@ -281,10 +285,12 @@ def line(text, at):
 
 
 def scripts(project, name, text, folder):
-    code = list(text)
+    code, held = list(text), bytearray(len(text))
     for m in look.WORDS[False].finditer(text):  # remarks and texts in backticks bring nothing in
         if m.lastgroup == "c" or m.lastgroup == "s" and m.group().startswith("`"):
             code[m.start():m.end()] = [x if x == "\n" else " " for x in m.group()]
+        elif m.lastgroup == "s":
+            held[m.start():m.end()] = b"\1" * len(m.group())
     code = "".join(code)
     packs = project.once_only("packs", lambda: {f: package(project.text(f)) for f in project.ends.get("package.json", [])})
     own = [p for f, p in packs.items() if ("/" + name).startswith(("/" + f)[:-len("package.json")])]
@@ -295,6 +301,8 @@ def scripts(project, name, text, folder):
     short = project.once_only("short", lambda: tuple(k.rstrip("*") for f in project.files if re.search(r"(^|/)(tsconfig|jsconfig)[^/]*\.json$", f) for k in re.findall(r'"([^"\s]+)"\s*:\s*\[\s*"', project.text(f))))
     for m in re.finditer(r"""(?:^|[;\n])[ \t]*(?:import|export)\s+(?:type\s+)?([^'"();]{0,4000}?)\bfrom\s*['"]([^'"\n]+)['"]|\b(?:require|import)\(\s*['"]([^'"\n]+)['"]\s*\)|(?:^|\n)[ \t]*import\s+['"]([^'"\n]+)['"]""", code):
         what, goal = m.group(1) or "", (m.group(2) or m.group(3) or m.group(4)).split("?")[0]
+        if held[m.start() + re.search(r"import|export|require", m.group()).start()]:
+            continue  # code that is only written down in a text, as in a test of a compiler
         kinds = re.sub(r"^[\s;]*(import|export)\s+", "", m.group())
         n = line(code, m.start(2) if m.group(2) else m.start(3) if m.group(3) else m.start(4))
         if re.search(r"\btry\s*\{[^{}]{0,400}$", code[max(0, m.start() - 420):m.start(2) if m.group(2) else m.start(3) if m.group(3) else m.start(4)]):
@@ -315,6 +323,8 @@ def scripts(project, name, text, folder):
                     yield n, "WRONG", f"`{x}`: {found} has nothing of that name"
         elif own and not goal.startswith(("node:", "bun:", "#", "/", "virtual:", "http", "~", "$", "@/", "deno:", "npm:", "jsr:", "astro:", "vscode")) and not (short and goal.startswith(short)) and not any(project.exists(r, goal.split("/")[0]) or any(f.startswith((goal + "." if r == "." else f"{r}/{goal}.")) for f in project.files) for r in roots):
             pack = "/".join(goal.split("/")[:2 if goal.startswith("@") else 1])
+            if pack in ("server-only", "client-only") and "next" in declared:
+                continue  # Next.js answers to these itself
             if pack not in declared and not alias & {pack, goal, goal.split("/")[0]} and pack not in ours and pack.split("/")[0] not in NODE and "@types/" + pack.lstrip("@").replace("/", "__") not in declared and re.fullmatch(r"(@[\w.-]+/)?[\w.-]+", pack):
                 yield n, "WRONG" if not re.match(r"type\s+[{\w*]", kinds) and not any(project.exists(x, "node_modules", pack) for x in (folder, ".", *PurePosixPath(folder).parents)) else "UNKNOWN", f"'{pack}': no package.json above this file names it"
 
@@ -345,6 +355,8 @@ def python(project, name, text, folder):
                     path = whole.replace(".", "/")
                     near = [re.sub(r"(/__init__)?\.pyi?$", "", f) for f in project.files if ("/" + f).endswith((f"/{path}.py", f"/{path}.pyi", f"/{path}/__init__.py"))]
                     near = near or [f for f in project.folders if ("/" + f).endswith("/" + path)]
+                    beside = folder + "/" + path if top.lower().replace("_", "-") not in asked else path
+                    near = [x for x in near if f"{x[:-len(path)]}__init__.py" not in project.known or x in (path, beside)]  # `import stripe` doesn't mean a stripe.py inside of a package
                     if not near and "." in whole:  # the package is here, and the module isn't
                         near = [r + path for r in ("", "src/") if r + top + "/__init__.py" in project.known]
                     said_ = [list(inner(project, node, x, whole)) for x in near]  # several may be called like this. Only what none of them has is missing
@@ -419,11 +431,16 @@ def run(repo, args):
     with tempfile.TemporaryDirectory() as folder:
         given = repo.shell(args.run_, folder)
         call = [given[0], "-o", "pipefail", given[1]] if given else [bash, "-o", "pipefail", "-c", args.run_] if bash else args.run_
-        code = subprocess.run(call, shell=not given and not bash, cwd=str(repo.root / repo.sub)).returncode
+        # Python takes what it compiled before for right as long as the time in whole seconds and the size of a file are the same. So none is left behind, or the next run may still see the old code
+        code = subprocess.run(call, shell=not given and not bash, cwd=str(repo.root / repo.sub), env=dict(os.environ, PYTHONDONTWRITEBYTECODE="1")).returncode
+    (repo.run / repo.objects).mkdir(parents=True, exist_ok=True)  # a review that began meanwhile has taken it away, or the command cleaned up all that git ignores
+    repo.write(".gitignore", "*\n")
     after = repo.tree()
+    names = [x for x in (repo.git("diff", "--name-only", "--no-renames", "-z", before, after, check=False) or "").split("\0") if x]
+    wrote = f" ({', '.join(map(look.shown, names[:6]))}{' …' * (len(names) > 6)})" if names else ""
     with open(str(repo.run / "receipts.jsonl"), "a", encoding="utf-8") as f:
-        f.write(json.dumps({"asked": "run", "new": after if after == before else "", "exit": [code], "run": args.run_, "seconds": round(time.time() - begun, 1), "when": datetime.datetime.now().astimezone().isoformat(timespec="seconds")}, ensure_ascii=False) + "\n")
-    print(f"watchdawg: exit code {code}, " + ("noted for the code as it is now" if after == before else "but files of the project changed during the run, so it counts for no version. Run it once more"), file=sys.stderr)
+        f.write(json.dumps({"asked": "run", "new": after if after == before else "", "code": repo.code(after) if after == before else "", "in": repo.sub or ".", "exit": [code], "run": args.run_, "seconds": round(time.time() - begun, 1), "when": datetime.datetime.now().astimezone().isoformat(timespec="seconds")}, ensure_ascii=False) + "\n")
+    print(f"watchdawg: exit code {code}, " + ("noted for the code as it is now" if after == before else f"but files of the project changed during the run{wrote}, so it counts for no version. Run it once more. If it writes them each time, git has to ignore them"), file=sys.stderr)
     return code
 
 

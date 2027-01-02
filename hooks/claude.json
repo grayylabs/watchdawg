@@ -1,0 +1,96 @@
+{
+  "description": "Stays beside the agent while it writes code: the rules at the start, a look at each edit, and one at all of it before it's done",
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "p=python3; [ -n \"$WINDIR\" ] && p=python; command -v \"$p\" >/dev/null || exit 0; exec \"$p\" -E \"${CLAUDE_PLUGIN_ROOT}/skills/review/scripts/watch.py\"",
+            "timeout": 15
+          }
+        ]
+      }
+    ],
+    "SubagentStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "p=python3; [ -n \"$WINDIR\" ] && p=python; command -v \"$p\" >/dev/null || exit 0; exec \"$p\" -E \"${CLAUDE_PLUGIN_ROOT}/skills/review/scripts/watch.py\"",
+            "timeout": 15
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "p=python3; [ -n \"$WINDIR\" ] && p=python; command -v \"$p\" >/dev/null || exit 0; exec \"$p\" -E \"${CLAUDE_PLUGIN_ROOT}/skills/review/scripts/watch.py\"",
+            "timeout": 15
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "Edit|Write|MultiEdit|NotebookEdit|Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "p=python3; [ -n \"$WINDIR\" ] && p=python; command -v \"$p\" >/dev/null || exit 0; exec \"$p\" -E \"${CLAUDE_PLUGIN_ROOT}/skills/review/scripts/watch.py\"",
+            "timeout": 60
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write|MultiEdit|NotebookEdit|Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "p=python3; [ -n \"$WINDIR\" ] && p=python; command -v \"$p\" >/dev/null || exit 0; exec \"$p\" -E \"${CLAUDE_PLUGIN_ROOT}/skills/review/scripts/watch.py\"",
+            "timeout": 30
+          }
+        ]
+      }
+    ],
+    "PostToolUseFailure": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "p=python3; [ -n \"$WINDIR\" ] && p=python; command -v \"$p\" >/dev/null || exit 0; exec \"$p\" -E \"${CLAUDE_PLUGIN_ROOT}/skills/review/scripts/watch.py\"",
+            "timeout": 15
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "p=python3; [ -n \"$WINDIR\" ] && p=python; command -v \"$p\" >/dev/null || exit 0; exec \"$p\" -E \"${CLAUDE_PLUGIN_ROOT}/skills/review/scripts/watch.py\"",
+            "timeout": 90
+          }
+        ]
+      }
+    ],
+    "SessionEnd": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "p=python3; [ -n \"$WINDIR\" ] && p=python; command -v \"$p\" >/dev/null || exit 0; exec \"$p\" -E \"${CLAUDE_PLUGIN_ROOT}/skills/review/scripts/watch.py\"",
+            "timeout": 15
+          }
+        ]
+      }
+    ]
+  }
+}
