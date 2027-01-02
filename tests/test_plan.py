@@ -199,7 +199,7 @@ class Afterwards(Planned):
         self.write("orders.py", (self.root / "orders.py").read_text("utf-8") + f"\n\ndef repair{n}():\n    return {n}\n")
 
     def test_the_whole_way(self):
-        self.write("Makefile", f"test:\n\t{PYTHON} -m unittest\n")
+        self.write("Makefile", f"test:\n\t{PYTHON} -B -m unittest\n")  # -B: test_refund.py is changed below to the same length, maybe within a second, and Python would take its cache for current
         self.commit("Checks")
         self.git("switch", "-q", "-c", "refunds")
         self.next("PLAN")
