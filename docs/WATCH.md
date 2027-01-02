@@ -6,7 +6,7 @@ You can turn it off, see below.
 
 ## What happens
 
-1. **At the start** the agent gets the [seven rules](../skills/watch/SKILL.md). It gets them again after its history was shortened, and so does every helper it starts.
+1. **At the start** the agent gets the [seven rules](../skills/watch/SKILL.md). It gets them again after its history was shortened, and so does every helper it starts that may write code.
 2. **Before the first step that can change something** Watchdawg notes how the project looks. Later only lines that are new count.
 3. **After each edit** it looks at the new lines of that file. Each point is named once.
 4. **When the agent says that it's done** it looks at everything it changed since your request, also at files that a command of it wrote. What you or another session wrote meanwhile isn't held against it. If something is there, the agent is held up once. It puts it right, or says why it stays.

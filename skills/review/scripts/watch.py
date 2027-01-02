@@ -24,6 +24,7 @@ RULES = ".watchdawg/RULES.md"
 OPENING = "Watchdawg looked at"
 EDITS = ("Edit", "Write", "MultiEdit", "NotebookEdit")
 SHAPE = 5  # of what is remembered. Notes that another version of Watchdawg made in the middle of a session are begun anew
+READERS = ("Explore", "Plan", "web-fetch", "claude-code-guide", "watchdawg:reader", "watchdawg:runner")  # helpers that write no code of the project
 SLOW = 8  # seconds for one call of git. In a project where that isn't enough only the rules apply
 MOST_FILES, MOST_TEXT, MOST_CODE = 150, 600_000, 4_000_000  # changed files that are looked at, characters in them after which no other one is, and bytes of code in which copies are searched
 CORRECTS = re.compile(r"^\W*(no|nope|stop|don'?t|never|again|wrong)\b[,.! ]|\b(i|we) (already |have |just )*(said|told you|asked you)\b|\byou (still|again|keep|always) \w+|\bwe (never|always|don'?t) \w+ (\w+ )*(here|in this)\b|\bhow (many times|often)\b", re.I)
@@ -321,7 +322,9 @@ def rules_text():
 
 
 def on_start(event, memory):
-    """A new session, one that goes on after its history was shortened, or a helper: each begins without the rules."""
+    """A new session, one that goes on after its history was shortened, or a helper: each begins without the rules. A helper that only reads doesn't need them."""
+    if event["hook_event_name"] == "SubagentStart" and event.get("agent_type") in READERS:
+        return None
     if event["hook_event_name"] == "SessionStart":
         memory.data["here"] = root_of(event.get("cwd") or os.getcwd())
         for old in home().iterdir():  # what sessions left behind that nobody ended
